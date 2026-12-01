@@ -41,6 +41,7 @@ class ConfigFile:
     access_token: Optional, and blank by default. Without it, a fresh access
         token is fetched with the refresh token.
   """
+
   use_proto_plus: bool
   client_id: str
   client_secret: str
