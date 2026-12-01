@@ -13,8 +13,8 @@
 # limitations under the License.
 """Gets the OAuth2 credential from file."""
 
-from collections.abc import Mapping
 from google.auth import exceptions
+from google.auth.transport import requests
 from google.oauth2 import credentials
 import yaml
 
@@ -28,42 +28,49 @@ _TOKEN_URI = "https://oauth2.googleapis.com/token"
 
 def get_credentials_from_file(
     access_token: str, refresh_token: str, client_id: str, client_secret: str
-) -> Mapping[str, str]:
-  """Gets the Oauth2 credentials.
+) -> credentials.Credentials:
+  """Gets the OAuth2 credentials, refreshing the access token when needed.
+
+  Without an access token, a new one is fetched with the refresh token right
+  away. An access token that is set but has expired is refreshed by the Google
+  API client on its first call. Nothing is written to disk.
 
   Args:
-    access_token: OAuth access token.
+    access_token: OAuth access token. An empty string means none is set.
     refresh_token: OAuth refresh token.
-    client_id: OAuth Client id.
+    client_id: OAuth client ID.
     client_secret: OAuth client secret.
 
   Returns:
     An OAuth Credentials object for the authenticated user.
 
   Raises:
-    Error when credentials cannot be generated.
+    exceptions.OAuthError: If there is no access token and no refresh token,
+      or if Google rejects the refresh token.
   """
   creds = credentials.Credentials(
-      token=access_token,
+      token=access_token or None,
       refresh_token=refresh_token,
       token_uri=_TOKEN_URI,
       client_id=client_id,
       client_secret=client_secret,
       scopes=_SCOPES,
   )
-  # Creds expired generate new creds using refresh token.
-  if not creds or not creds.valid:
-    if creds and creds.expired and creds.refresh_token:
-      creds = credentials.Credentialsrefresh(
-          refresh_token, client_id, client_secret
-      )
-      # Save the credentials for the next run
-      with open("config.yaml", "w") as token:
-        token.write(creds.to_json())
-    else:
-      raise exceptions.OAuthError(
-          "Error while generating OAuth credentials, no credentials returned."
-      )
+  if creds.valid:
+    return creds
+  if not creds.refresh_token:
+    raise exceptions.OAuthError(
+        "Can't get OAuth credentials: config.yaml has no access token and no"
+        " refresh token."
+    )
+  try:
+    creds.refresh(requests.Request())
+  except exceptions.RefreshError as e:
+    raise exceptions.OAuthError(
+        "Can't refresh the OAuth access token. Check client_id, client_secret"
+        " and refresh_token in config.yaml. The refresh token may have expired"
+        " or been revoked."
+    ) from e
   return creds
 
 
