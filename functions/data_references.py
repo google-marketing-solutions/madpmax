@@ -26,10 +26,8 @@ class ConfigFile:
 
   Attributes:
     use_proto_plus: Whether or not to use proto-plus messages.
-    developer_token: Developer token from Google Ads MCC level.
     client_id: OAuth cleint id.
     client_secret: OAuth secret.
-    access_token: Access token for Google Ads API access.
     refresh_token: Refresh token for Google Ads API access.
     login_customer_id: Google Ads customer id of MCC level.
     customer_id_inclusion_list: String representation of list of Google Ads
@@ -37,16 +35,21 @@ class ConfigFile:
     spreadsheet_id: Id of spreadsheet to work with. Consist of numbers and
         letters. Eg take form the link to your template spreadsheet
         https://docs.google.com/spreadsheets/d/{spreadsheet_id}
+    developer_token: Optional, and blank by default. Google Ads API access now
+        comes from the Google Cloud project that owns the OAuth client, so the
+        developer token is no longer needed. A blank token isn't sent.
+    access_token: Optional, and blank by default. Without it, a fresh access
+        token is fetched with the refresh token.
   """
   use_proto_plus: bool
-  developer_token: str
   client_id: str
   client_secret: str
-  access_token: str
   refresh_token: str
   login_customer_id: int
   customer_id_inclusion_list: str
   spreadsheet_id: str
+  developer_token: str = ""
+  access_token: str = ""
 
 
 @dataclasses.dataclass(frozen=True)
