@@ -11,7 +11,8 @@
 
 variable "developer_token" {
   type        = string
-  description = "developer_token"
+  description = "OPTIONAL and no longer needed: leave blank. Google Ads API access comes from the Google Cloud project that owns the OAuth client."
+  default     = ""
 }
 
 variable "project_id" {
@@ -36,7 +37,8 @@ variable "refresh_token" {
 
 variable "access_token" {
   type        = string
-  description = "access_token"
+  description = "OPTIONAL: leave blank. The function gets a fresh access token with the refresh token."
+  default     = ""
 }
 
 variable "login_customer_id" {
@@ -66,7 +68,7 @@ variable "cloud_storage_region" {
 }
 
 variable "solution_user_list" {
-  type        = list
+  type        = list(any)
   description = "List of users for the solution"
 }
 

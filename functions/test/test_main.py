@@ -247,18 +247,38 @@ class TestMain(unittest.TestCase):
 
     result = main.retrieve_config(out_file)
     expected = data_references.ConfigFile(
-        True,
-        'zZzZzZz',
-        '123456789',
-        'ClIeNt_sEcReT',
-        'z-z-Z-Z',
-        'Y-y-Y-y',
-        '12345',
-        '654321',
-        'SheetId123',
+        use_proto_plus=True,
+        developer_token='zZzZzZz',
+        client_id='123456789',
+        client_secret='ClIeNt_sEcReT',
+        access_token='z-z-Z-Z',
+        refresh_token='Y-y-Y-y',
+        login_customer_id='12345',
+        customer_id_inclusion_list='654321',
+        spreadsheet_id='SheetId123',
     )
 
     self.assertEqual(result, expected)
+
+  def testConfig_retrieval_successful_without_optional_tokens(self):
+    file_dict = {
+        'use_proto_plus': True,
+        'client_id': '123456789',
+        'client_secret': 'ClIeNt_sEcReT',
+        'refresh_token': 'Y-y-Y-y',
+        'login_customer_id': '12345',
+        'customer_id_inclusion_list': '654321',
+        'spreadsheet_id': 'SheetId123',
+    }
+    out_dir = self.create_tempdir('tmp_test')
+    json_string = json.dumps(file_dict).encode('utf-8')
+    out_file = out_dir.create_file('output_no_tokens.yaml', json_string)
+
+    result = main.retrieve_config(out_file)
+
+    self.assertEqual(result.developer_token, '')
+    self.assertEqual(result.access_token, '')
+    self.assertEqual(result.refresh_token, 'Y-y-Y-y')
 
   def testConfig_retrieval_fails_with_incorrect_file(self):
     file_dict = {
@@ -405,3 +425,28 @@ def _rmtree_ignore_errors(path: str) -> None:
       pass
   else:
     shutil.rmtree(path, ignore_errors=True)
+
+
+class TestGoogleAdsClientConfig(unittest.TestCase):
+
+  @patch('google.oauth2.credentials.Credentials.refresh', autospec=True)
+  def test_client_loads_config_with_blank_tokens(self, unused_mock_refresh):
+    config_file = os.path.join(os.getcwd(), 'blank_tokens.yaml')
+    with open(config_file, 'w', encoding='utf-8') as f:
+      f.write(
+          'use_proto_plus: "True"\n'
+          'developer_token: ""\n'
+          'login_customer_id: "1234567890"\n'
+          'client_id: "fake-client-id"\n'
+          'client_secret: "fake-client-secret"\n'
+          'access_token: ""\n'
+          'refresh_token: "fake-refresh-token"\n'
+      )
+
+    google_ads_client = main.client.GoogleAdsClient.load_from_storage(
+        config_file, version='v26'
+    )
+
+    # The client library only sends a developer-token header when one is set.
+    self.assertFalse(google_ads_client.developer_token)
+    self.assertEqual(google_ads_client.login_customer_id, '1234567890')
