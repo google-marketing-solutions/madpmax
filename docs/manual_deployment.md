@@ -35,6 +35,13 @@ The Mad Pmax: Performance Max Asset Automation solution can be deployed on Googl
   * [Service Usage API](https://console.cloud.google.com/apis/library/serviceusage.googleapis.com)
   * [Cloud Pub/Sub API](https://console.cloud.google.com/apis/library/pubsub.googleapis.com)
 
+### Check your Google Ads API access
+  Mad PMax doesn't need a Google Ads developer token. Developer tokens were sunset on 9 September 2026, and Google Ads API access is now set on the Google Cloud project that you use to create the OAuth credentials (this project).
+
+  Enabling the Google Ads API gives the project Test access, which isn't enough to manage your live Google Ads accounts. Open the [Google Ads API Overview page](https://console.cloud.google.com/google/ads-apis/overview) in the Google Cloud Console and check that the project has Explorer, Basic or Standard access. If it doesn't, apply for access on the same page. If you used an approved developer token with this project in the 90 days before the sunset, its access level was moved to the project automatically.
+
+  Without this access, Refresh and Upload fail with a `CLOUD_PROJECT_NOT_APPROVED_FOR_PRODUCTION` error. See [Access levels and permissible use](https://developers.google.com/google-ads/api/docs/api-policy/access-levels) for details.
+
 ### Generate OAuth Credentials
 
   The Credentials are required 1) for pMax API access permissions and 2) for permissions to trigger the application to run.
@@ -58,7 +65,7 @@ The Mad Pmax: Performance Max Asset Automation solution can be deployed on Googl
   5. Copy the **Client ID** and **Client Secret** and store safely for use later in the configuration.
   6. Navigate to the Apps Script Code Editor, and copy values for the **Client ID** and **Client Secret** to the respective variables in the `Config.gs` file. Then, find your **Google Cloud Project Name** from the Project Info section of your [Google Cloud Project Dashboard](https://console.cloud.google.com/home/dashboard) and copy its value to the respective variable in the same file.
 
-  #### Generate Access and Refresh tokens
+  #### Generate a refresh token
   1. Go to the [OAuth2 Playground](https://developers.google.com/oauthplayground/#step1&scopes=https%3A//www.googleapis.com/auth/adwords,https%3A//www.googleapis.com/auth/drive,https%3A//www.googleapis.com/auth/spreadsheets&content_type=application/json&http_method=GET&useDefaultOauthCred=checked&oauthEndpointSelect=Google&oauthAuthEndpointValue=https%3A//accounts.google.com/o/oauth2/v2/auth&oauthTokenEndpointValue=https%3A//oauth2.googleapis.com/token&includeCredentials=unchecked&accessTokenType=bearer&autoRefreshToken=unchecked&accessType=offline&forceAprovalPrompt=checked&response_type=code) (opens in a new window)
   2. On the right-hand pane, paste the `client_id` and `client_secret` in the appropriate fields ![paste credentials](https://services.google.com/fh/files/misc/pplayground_fields.png)
   3.  Then on the left hand side of the screen, click the blue **Authorize APIs** button ![Authorize APIs](https://services.google.com/fh/files/misc/authorize_sheets_ads_drive_apis.png)
@@ -112,7 +119,7 @@ The Mad Pmax: Performance Max Asset Automation solution can be deployed on Googl
      terraform destroy -var-file="configuration-input.tfvars"
      ```
 
-    **Note**: To obtain Google Ads Developer token refer to [Apply for access to the Google Ads API](https://developers.google.com/google-ads/api/docs/get-started/dev-token#apply-token)..
+    **Note**: Leave `developer_token` and `access_token` blank in `configuration-input.tfvars`. Developer tokens are no longer used, and the solution gets a fresh access token from your refresh token.
 
 ### Link your copy of the Template Sheet to the Google Cloud Project
 1. Open the **Extensions** menu in your Template Sheet and click on **Apps Script**.

@@ -42,6 +42,14 @@ Enable the APIs necessary to run the Mad PMax solution so that they're incorpora
 <walkthrough-enable-apis apis="drive.googleapis.com,sheets.googleapis.com,googleads.googleapis.com,compute.googleapis.com,iam.googleapis.com,cloudresourcemanager.googleapis.com,serviceusage.googleapis.com,pubsub.googleapis.com">
 </walkthrough-enable-apis>
 
+### Check your Google Ads API access
+
+Mad PMax doesn't need a Google Ads developer token. Developer tokens were sunset on 9 September 2026, and Google Ads API access is now set on the Google Cloud project that you use to create the OAuth credentials (this project).
+
+Enabling the Google Ads API gives the project Test access, which isn't enough to manage your live Google Ads accounts. Open the [Google Ads API Overview page](https://console.cloud.google.com/google/ads-apis/overview) in the Google Cloud Console and check that the project has Explorer, Basic or Standard access. If it doesn't, apply for access on the same page. If you used an approved developer token with this project in the 90 days before the sunset, its access level was moved to the project automatically.
+
+Without this access, Refresh and Upload fail with a `CLOUD_PROJECT_NOT_APPROVED_FOR_PRODUCTION` error. See [Access levels and permissible use](https://developers.google.com/google-ads/api/docs/api-policy/access-levels) for details.
+
 
 ## Switch Off Ephemeral Mode
 
@@ -190,7 +198,7 @@ If you want to remove the deployed resources from Google Cloud Platform again yo
 ```bash
 terraform destroy -var-file="configuration-input.tfvars"
 ```
-**Note**: To obtain Google Ads Developer token refer to [Apply for access to the Google Ads API](https://developers.google.com/google-ads/api/docs/get-started/dev-token#apply-token).
+**Note**: Leave `developer_token` and `access_token` blank in `configuration-input.tfvars`. Developer tokens are no longer used, and the solution gets a fresh access token from your refresh token.
 
 ## Link your copy of the Template Sheet to the Google Cloud Project
 1. Open the **Extensions** menu in your Template Sheet and click on **Apps Script**.
