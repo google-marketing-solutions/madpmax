@@ -17,7 +17,7 @@ the details (like account name, campaign name, etc.) for your PMax campaigns, as
 
 ## Requirements
 * Google Cloud Project
-* Google Ads Developer Token
+* Google Ads API access for that project (Explorer, Basic or Standard)
 * Terraform deployment
 
 ## Instructions
@@ -29,6 +29,14 @@ Use the interactive cloud tutorial to deploy the solution:
 [![Open in Cloud Shell](https://gstatic.com/cloudssh/images/open-btn.png)](https://console.cloud.google.com/?cloudshell=true&cloudshell_git_repo=https://github.com/google-marketing-solutions/madpmax&cloudshell_tutorial=docs/tutorial.md)
 
 Alternatively, you can find the [full deployment guide here](https://github.com/google-marketing-solutions/madpmax/wiki/Manual-Deployment-Guide).
+
+## Upgrading an existing deployment
+
+1. In the folder where you deployed the solution, get the latest version: `git pull`.
+2. In the `terraform` folder, run `terraform apply -var-file="configuration-input.tfvars"` again.
+3. Check that your Google Cloud project has Google Ads API access (see [Check your Google Ads API access](docs/manual_deployment.md#check-your-google-ads-api-access)).
+
+Nothing changes in your Template Sheet. You can leave your existing `developer_token` and `access_token` values, or blank them: neither is needed anymore.
 
 ## Using the tool
 
