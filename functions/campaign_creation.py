@@ -28,6 +28,7 @@ import utils
 _CUSTOMER_ID: str = "customer_id"
 _OPERATIONS: str = "operations"
 _ERROR_LOG: str = "error_log"
+_DATE_FORMAT: str = "%Y-%m-%d"
 
 
 def _is_positive_number(value: str) -> bool:
@@ -42,6 +43,29 @@ def _is_positive_number(value: str) -> bool:
 def _to_micros(value: str) -> int:
   """Converts an amount like "2.5" to Google Ads micros (2500000)."""
   return int(round(float(value) * 1_000_000))
+
+
+def _parse_optional_date(value: str, column_name: str) -> datetime.date | None:
+  """Parses an optional date in YYYY-MM-DD format.
+
+  Args:
+    value: Date text from the sheet. Blank means no date.
+    column_name: Column name to show in the error message.
+
+  Returns:
+    The date, or None if value is blank.
+
+  Raises:
+    ValueError: If value isn't blank and isn't in YYYY-MM-DD format.
+  """
+  if not value.strip():
+    return None
+  try:
+    return datetime.datetime.strptime(value.strip(), _DATE_FORMAT).date()
+  except ValueError as e:
+    raise ValueError(
+        f"{column_name} should be in YYYY-MM-DD format (got '{value}')."
+    ) from e
 
 
 class CampaignService:
@@ -249,8 +273,10 @@ class CampaignService:
         currency for the account. Blank means no target.
       bidding_strategy: MaximizeConversions or MaximizeConversionValue bidding
         strategy.
-      start_date: Start time for the campaign in format 'YYYY-MM-DD'.
-      end_date: End time for the campaign in format 'YYYY-MM-DD'.
+      start_date: Optional. Start date for the campaign in format 'YYYY-MM-DD'.
+        Blank means the campaign can start right away.
+      end_date: Optional. End date for the campaign in format 'YYYY-MM-DD'.
+        Blank means the campaign has no end date.
       eu_political_ads: String value containing self declaration on whether the
         campaign contains EU Political Ads.
       brand_guidelines_enabled: Set if the campaign is enabled for brand guidelines.
@@ -259,8 +285,9 @@ class CampaignService:
       Google Ads API MutateOperation for a Performance Max campaign.
 
     Raises:
-      ValueError: If the bidding strategy is unknown, or if Target ROAS or
-        Target CPA isn't blank or a positive number.
+      ValueError: If the bidding strategy is unknown, if Target ROAS or Target
+        CPA isn't blank or a positive number, if a date isn't in YYYY-MM-DD
+        format, or if End Date is before Start Date.
     """
     mutate_operation = self._google_ads_client.get_type("MutateOperation")
     campaign = mutate_operation.campaign_operation.create
@@ -331,12 +358,18 @@ class CampaignService:
 
     # Ads API v23 replaced start_date/end_date with *_date_time fields in
     # "yyyy-MM-dd HH:mm:ss" format. Whole days run from 00:00:00 to 23:59:59.
-    campaign.start_date_time = datetime.datetime.strptime(
-        start_date, "%Y-%m-%d"
-    ).strftime("%Y-%m-%d 00:00:00")
-    campaign.end_date_time = datetime.datetime.strptime(
-        end_date, "%Y-%m-%d"
-    ).strftime("%Y-%m-%d 23:59:59")
+    parsed_start_date = _parse_optional_date(start_date, "Start Date")
+    parsed_end_date = _parse_optional_date(end_date, "End Date")
+    if (
+        parsed_start_date is not None
+        and parsed_end_date is not None
+        and parsed_end_date < parsed_start_date
+    ):
+      raise ValueError("End Date can't be before Start Date.")
+    if parsed_start_date is not None:
+      campaign.start_date_time = f"{parsed_start_date:{_DATE_FORMAT}} 00:00:00"
+    if parsed_end_date is not None:
+      campaign.end_date_time = f"{parsed_end_date:{_DATE_FORMAT}} 23:59:59"
 
     # Declare whether or not this campaign serves political ads targeting the
     # EU.
