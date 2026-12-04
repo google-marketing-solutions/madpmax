@@ -27,6 +27,7 @@ from google.ads.googleads import client
 from google.auth import credentials
 import main
 
+_ACCOUNT_NAME = "Test account"
 _CUSTOMER_ID = "1234567890"
 _NOT_POSITIVE_NUMBERS = ("0", "-5", "nan", "inf", "ten")
 
@@ -38,6 +39,41 @@ def _make_ads_client() -> client.GoogleAdsClient:
       version=main._API_VERSIONAPI_VERSION,  # pylint: disable=protected-access
       use_proto_plus=True,
   )
+
+
+def _make_row(
+    *,
+    upload_status: str = "",
+    customer_name: str = _ACCOUNT_NAME,
+    campaign_name: str = "Test campaign",
+    target_cpa: str = "5",
+    start_date: str = "2026-12-01",
+    end_date: str = "2026-12-31",
+) -> list[str]:
+  """Returns a valid NewCampaigns row (columns A to L) with the given values.
+
+  Args:
+    upload_status: Value of the upload status column.
+    customer_name: Value of the account name column.
+    campaign_name: Value of the campaign name column.
+    target_cpa: Value of the Target CPA column.
+    start_date: Value of the Start Date column.
+    end_date: Value of the End Date column.
+  """
+  return [
+      upload_status,
+      customer_name,
+      campaign_name,
+      "10",
+      "STANDARD",
+      data_references.ApiStatus.paused,
+      "MaximizeConversions",
+      "",
+      target_cpa,
+      start_date,
+      end_date,
+      data_references.EuPoliticalAds.no,
+  ]
 
 
 class CampaignServiceTest(unittest.TestCase):
@@ -172,6 +208,22 @@ class CampaignServiceTest(unittest.TestCase):
     self.assertEqual(campaign.status.name, data_references.ApiStatus.paused)
     self.assertEqual(campaign.advertising_channel_type.name, "PERFORMANCE_MAX")
 
+  def test_rejects_an_empty_campaign_name(self):
+    with self.assertRaisesRegex(ValueError, "Campaign Name can't be empty"):
+      self._create_campaign(campaign_name=" ")
+
+  def test_rejects_an_unknown_campaign_status(self):
+    for status in ("", "ACTIVE"):
+      with self.subTest(status=status):
+        with self.assertRaisesRegex(ValueError, "Campaign Status should be"):
+          self._create_campaign(campaign_status=status)
+
+  def test_rejects_an_unknown_eu_political_ads_value(self):
+    for value in ("", "NO"):
+      with self.subTest(value=value):
+        with self.assertRaisesRegex(ValueError, "EU political ads should be"):
+          self._create_campaign(eu_political_ads=value)
+
   def test_budget_operation_sets_amount_in_micros(self):
     operation = self.campaign_service.create_campaign_budget_operation(
         _CUSTOMER_ID, "10", "STANDARD"
@@ -199,6 +251,75 @@ class CampaignServiceTest(unittest.TestCase):
           self.campaign_service.create_campaign_budget_operation(
               _CUSTOMER_ID, budget, "STANDARD"
           )
+
+
+class CampaignRowTest(unittest.TestCase):
+
+  def setUp(self):
+    super().setUp()
+    sheet_service = mock.Mock()
+    sheet_service.get_sheet_values.return_value = [
+        [_ACCOUNT_NAME, _CUSTOMER_ID]
+    ]
+    self.campaign_service = campaign_creation.CampaignService(
+        mock.Mock(), sheet_service, _make_ads_client()
+    )
+
+  def test_row_without_dates_or_target_is_valid(self):
+    result = self.campaign_service.process_campaign_data_and_create_campaigns(
+        _make_row(target_cpa="", start_date="", end_date="")
+    )
+
+    self.assertEqual(result["error_log"], "")
+    self.assertEqual(result["customer_id"], _CUSTOMER_ID)
+    self.assertEqual(len(result["operations"]), 2)
+
+  def test_row_cut_short_by_the_sheets_api_gets_a_clear_error(self):
+    # The Sheets API leaves out the empty cells at the end of a row.
+    short_row = _make_row()[: data_references.NewCampaigns.campaign_start_date]
+
+    result = self.campaign_service.process_campaign_data_and_create_campaigns(
+        short_row
+    )
+
+    self.assertIsNone(result["operations"])
+    self.assertIn("EU political ads should be", result["error_log"])
+
+  def test_unknown_account_gets_a_clear_error(self):
+    result = self.campaign_service.process_campaign_data_and_create_campaigns(
+        _make_row(customer_name="Unknown account")
+    )
+
+    self.assertIsNone(result["operations"])
+    self.assertEqual(
+        result["error_log"],
+        "Account 'Unknown account' isn't in the CustomerList.",
+    )
+
+  def test_empty_account_name_gets_a_clear_error(self):
+    result = self.campaign_service.process_campaign_data_and_create_campaigns(
+        _make_row(customer_name="")
+    )
+
+    self.assertIsNone(result["operations"])
+    self.assertEqual(result["error_log"], "Account Name can't be empty.")
+
+  @mock.patch.object(campaign_creation.utils, "process_operations_and_errors")
+  def test_skips_uploaded_rows_and_rows_without_names(self, mock_process):
+    rows = [
+        [],
+        ["", "", "", "", "STANDARD", data_references.ApiStatus.paused],
+        _make_row(upload_status=data_references.RowStatus.uploaded),
+        _make_row(start_date="", end_date=""),
+        _make_row()[: data_references.NewCampaigns.campaign_start_date],
+    ]
+
+    self.campaign_service.process_campaign_input_sheet(rows)
+
+    processed = [call.args for call in mock_process.call_args_list]
+    self.assertEqual([args[3] for args in processed], [3, 4])
+    self.assertEqual(processed[0][2], "")
+    self.assertIn("EU political ads should be", processed[1][2])
 
 
 if __name__ == "__main__":
