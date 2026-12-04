@@ -238,17 +238,22 @@ class AssetGroupService:
 
     Args:
       asset_group_name: String value with Asset Group Name.
-      asset_group_status: ENUM with Asset group status.
+      asset_group_status: ENABLED or PAUSED.
       asset_group_final_url: String value with landing page url.
-      asset_group_mobile_url: String value with mobile landing page.
-      asset_group_path1: String value with url path.
-      asset_group_path2: String value with url path.
+      asset_group_mobile_url: Optional. String value with mobile landing page.
+        Blank means the asset group has no separate mobile URL.
+      asset_group_path1: Optional. String value with url path.
+      asset_group_path2: Optional. String value with url path. Needs
+        asset_group_path1.
       asset_group_id: a google ads asset group id.
       campaign_id: a pmax campaign ID.
       customer_id: a client customer ID.
 
     Returns:
       MutateOperation that create a new asset group.
+
+    Raises:
+      ValueError: If a value is missing or not valid.
     """
     mutate_operation = None
 
@@ -261,15 +266,20 @@ class AssetGroupService:
       raise ValueError("Asset Group Name is required to create an Asset Group")
     if not asset_group_status:
       raise ValueError("Status is required to create an Asset Group")
+    if asset_group_status not in (
+        data_references.ApiStatus.enabled,
+        data_references.ApiStatus.paused,
+    ):
+      raise ValueError(
+          f"Status '{asset_group_status}' should be either ENABLED or PAUSED"
+      )
     if not asset_group_final_url:
       raise ValueError("Final URL is required to create an Asset Group")
     if not validators.url(asset_group_final_url):
       raise ValueError(
           f"Final URL '{asset_group_final_url}' is not a valid URL"
       )
-    if not asset_group_mobile_url:
-      raise ValueError("Mobile URL is required to create an Asset Group")
-    if not validators.url(asset_group_mobile_url):
+    if asset_group_mobile_url and not validators.url(asset_group_mobile_url):
       raise ValueError(
           f"Mobile URL '{asset_group_mobile_url}' is not a valid URL"
       )
@@ -281,6 +291,8 @@ class AssetGroupService:
       raise ValueError(
         f"Display path 2 '{asset_group_path2}' has more than 15 characters"
       )
+    if asset_group_path2 and not asset_group_path1:
+      raise ValueError("Display path 2 needs a display path 1")
 
     mutate_operation = self._google_ads_client.get_type("MutateOperation")
     asset_group = mutate_operation.asset_group_operation.create
@@ -289,7 +301,8 @@ class AssetGroupService:
         asset_group_status
     ]
     asset_group.final_urls.append(asset_group_final_url)
-    asset_group.final_mobile_urls.append(asset_group_mobile_url)
+    if asset_group_mobile_url:
+      asset_group.final_mobile_urls.append(asset_group_mobile_url)
     asset_group.path1 = asset_group_path1
     asset_group.path2 = asset_group_path2
     asset_group.resource_name = asset_group_service.asset_group_path(

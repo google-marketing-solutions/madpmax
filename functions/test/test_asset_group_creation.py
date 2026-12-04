@@ -47,7 +47,7 @@ _CAMPAIGN_DETAILS = ("Test account", "1234567890", "Test campaign", "111")
         ),
         (
             "AGN",
-            "SUCCESS",
+            data_references.ApiStatus.paused,
             "",
             "http://mobile_example",
             "Final URL is required to create an Asset Group",
@@ -56,8 +56,8 @@ _CAMPAIGN_DETAILS = ("Test account", "1234567890", "Test campaign", "111")
             "AGN",
             "SUCCESS",
             "http://example",
-            "",
-            "Mobile URL is required to create an Asset Group",
+            "http://mobile_example",
+            "Status 'SUCCESS' should be either ENABLED or PAUSED",
         ),
     ],
 )
@@ -482,6 +482,22 @@ class AssetGroupOperationsTest(unittest.TestCase):
     # Nothing is sent to Google Ads before the one request with all
     # operations, so a failed asset group leaves no assets behind.
     self.assertEqual(self.google_ads_service.mock_calls, [])
+
+  def test_mobile_url_is_optional(self):
+    row = _make_asset_group_row()
+    row[data_references.newAssetGroupsColumnMap.MOBILE_URL] = ""
+
+    asset_group = self._generate_operations(row)[0].asset_group_operation.create
+
+    self.assertEqual(list(asset_group.final_urls), ["https://www.example.com"])
+    self.assertEqual(list(asset_group.final_mobile_urls), [])
+
+  def test_display_path_2_needs_display_path_1(self):
+    row = _make_asset_group_row()
+    row[data_references.newAssetGroupsColumnMap.PATH1] = ""
+
+    with self.assertRaisesRegex(ValueError, "Display path 2 needs a display"):
+      self._generate_operations(row)
 
   def test_row_with_a_missing_value_gets_an_error_and_next_rows_go_on(self):
     bad_row = _make_asset_group_row()
