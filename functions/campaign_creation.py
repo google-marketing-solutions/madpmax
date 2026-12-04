@@ -13,9 +13,9 @@
 # limitations under the License.
 """Provides functionality to create campaigns."""
 
+from collections.abc import Mapping, Sequence
 import datetime
 import math
-from typing import Mapping
 import uuid
 from absl import logging
 import ads_api
@@ -29,6 +29,13 @@ _CUSTOMER_ID: str = "customer_id"
 _OPERATIONS: str = "operations"
 _ERROR_LOG: str = "error_log"
 _DATE_FORMAT: str = "%Y-%m-%d"
+# Columns A to L of a NewCampaigns row hold the campaign settings.
+_INPUT_COLUMNS: int = data_references.NewCampaigns.eu_political_ads + 1
+
+
+def _pad_row(row: Sequence[str]) -> list[str]:
+  """Adds the blank cells that the Sheets API leaves out at the end of a row."""
+  return list(row) + [""] * (_INPUT_COLUMNS - len(row))
 
 
 def _is_positive_number(value: str) -> bool:
@@ -107,10 +114,11 @@ class CampaignService:
   ) -> None:
     """Loops through input Lists, and decides on next action.
 
-    Verifies if input list meets the minimum length requirement and if the row
-    has not been uploaded to Google Ads. If conditions are met, the function
-    trigger the Campaign Creation flow. Results of campaign creation are
-    processed and output is logged and written to the spreadsheet.
+    Skips rows that are already uploaded and rows without an account name and
+    a campaign name, like empty rows. Every other row goes through the
+    Campaign Creation flow, even when its last, optional columns are blank.
+    Results of campaign creation are processed and output is logged and
+    written to the spreadsheet.
 
     Args:
       new_campaign_data: Actual data for creating new campaigns in array form.
@@ -121,11 +129,16 @@ class CampaignService:
 
     for row_num, row in enumerate(new_campaign_data):
       result = None
-      if (
-          len(row) > data_references.NewCampaigns.campaign_start_date
-          and row[data_references.NewCampaigns.campaign_upload_status]
-          != data_references.RowStatus.uploaded
-      ):
+      cells = _pad_row(row)
+      uploaded = (
+          cells[data_references.NewCampaigns.campaign_upload_status]
+          == data_references.RowStatus.uploaded
+      )
+      has_name = bool(
+          cells[data_references.NewCampaigns.customer_name].strip()
+          or cells[data_references.NewCampaigns.campaign_name].strip()
+      )
+      if not uploaded and has_name:
         result = self.process_campaign_data_and_create_campaigns(row)
         if result:
           utils.process_operations_and_errors(
@@ -154,10 +167,23 @@ class CampaignService:
          'operations': (ads_api.BudgetOperation, ads_api.CampaignOperation),
          'error_log': 'Target ROAS and CPA should be a number.'}
     """
-    customer_id = utils.retrieve_customer_id(
-        campaign_data[data_references.NewCampaigns.customer_name],
-        self.sheet_service,
-    )
+    campaign_data = _pad_row(campaign_data)
+    customer_name = campaign_data[data_references.NewCampaigns.customer_name]
+    customer_id = None
+    if customer_name.strip():
+      customer_id = utils.retrieve_customer_id(
+          customer_name, self.sheet_service
+      )
+    if not customer_id:
+      return {
+          _CUSTOMER_ID: None,
+          _OPERATIONS: None,
+          _ERROR_LOG: (
+              f"Account '{customer_name}' isn't in the CustomerList."
+              if customer_name.strip()
+              else "Account Name can't be empty."
+          ),
+      }
 
     logging.info("Creating Budget API Operation")
     budget_error = None
@@ -285,10 +311,12 @@ class CampaignService:
       Google Ads API MutateOperation for a Performance Max campaign.
 
     Raises:
-      ValueError: If the bidding strategy is unknown, if Target ROAS or Target
-        CPA isn't blank or a positive number, if a date isn't in YYYY-MM-DD
-        format, or if End Date is before Start Date.
+      ValueError: If a value is missing or not in the required format, or if
+        End Date is before Start Date.
     """
+    if not campaign_name.strip():
+      raise ValueError("Campaign Name can't be empty.")
+
     mutate_operation = self._google_ads_client.get_type("MutateOperation")
     campaign = mutate_operation.campaign_operation.create
     campaign.name = campaign_name
@@ -338,6 +366,8 @@ class CampaignService:
         campaign.status = (
             self._google_ads_client.enums.CampaignStatusEnum.ENABLED
         )
+      case _:
+        raise ValueError("Campaign Status should be either ENABLED or PAUSED.")
 
     campaign.advertising_channel_type = (
         self._google_ads_client.enums.AdvertisingChannelTypeEnum.PERFORMANCE_MAX
@@ -381,6 +411,12 @@ class CampaignService:
       case data_references.EuPoliticalAds.yes:
         campaign.contains_eu_political_advertising = (
             self._google_ads_client.enums.EuPoliticalAdvertisingStatusEnum.CONTAINS_EU_POLITICAL_ADVERTISING
+        )
+      case _:
+        raise ValueError(
+            "EU political ads should be either"
+            f" {data_references.EuPoliticalAds.yes} or"
+            f" {data_references.EuPoliticalAds.no}."
         )
 
     campaign.brand_guidelines_enabled = brand_guidelines_enabled
