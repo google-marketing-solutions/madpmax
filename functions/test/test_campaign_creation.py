@@ -77,6 +77,41 @@ class CampaignServiceTest(unittest.TestCase):
     self.assertEqual(campaign.start_date_time, "2026-12-01 00:00:00")
     self.assertEqual(campaign.end_date_time, "2026-12-31 23:59:59")
 
+  def test_blank_dates_leave_start_and_end_unset(self):
+    for blank in ("", "  "):
+      with self.subTest(blank=blank):
+        campaign = self._create_campaign(start_date=blank, end_date=blank)
+
+        self.assertNotIn("start_date_time", campaign)
+        self.assertNotIn("end_date_time", campaign)
+
+  def test_sets_only_the_dates_that_are_filled_in(self):
+    start_only = self._create_campaign(end_date="")
+    end_only = self._create_campaign(start_date="")
+
+    self.assertEqual(start_only.start_date_time, "2026-12-01 00:00:00")
+    self.assertNotIn("end_date_time", start_only)
+    self.assertNotIn("start_date_time", end_only)
+    self.assertEqual(end_only.end_date_time, "2026-12-31 23:59:59")
+
+  def test_allows_a_one_day_campaign(self):
+    campaign = self._create_campaign(
+        start_date="2026-12-24", end_date="2026-12-24"
+    )
+
+    self.assertEqual(campaign.start_date_time, "2026-12-24 00:00:00")
+    self.assertEqual(campaign.end_date_time, "2026-12-24 23:59:59")
+
+  def test_rejects_an_end_date_before_the_start_date(self):
+    with self.assertRaisesRegex(ValueError, "End Date can't be before"):
+      self._create_campaign(start_date="2026-12-31", end_date="2026-12-01")
+
+  def test_rejects_dates_in_another_format(self):
+    with self.assertRaisesRegex(ValueError, "Start Date should be in YYYY"):
+      self._create_campaign(start_date="01/12/2026")
+    with self.assertRaisesRegex(ValueError, "End Date should be in YYYY"):
+      self._create_campaign(end_date="31-12-2026")
+
   def test_keeps_the_default_final_url_expansion(self):
     campaign = self._create_campaign()
 
