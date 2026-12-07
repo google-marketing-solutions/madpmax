@@ -15,9 +15,15 @@
 
 import unittest
 from unittest import mock
+from asset_creation import AssetService
 from asset_group_creation import AssetGroupService
 import data_references
+from google.ads.googleads import client
+from google.auth import credentials
+import main
 import pytest
+
+_CAMPAIGN_DETAILS = ("Test account", "1234567890", "Test campaign", "111")
 
 
 # Run this test from funtions folder with:
@@ -339,28 +345,11 @@ class TestAssetGroupService(unittest.TestCase):
         result.asset_group_operation.create.campaign, self.campaign_path
     )
 
-  @mock.patch(
-      "asset_group_creation.AssetGroupService.create_other_assets_asset_group"
-  )
-  @mock.patch(
-      "asset_group_creation.AssetGroupService.consolidate_mandatory_assets_group_operations"
-  )
-  @mock.patch(
-      "asset_group_creation.AssetGroupService.create_mandatory_text_assets"
-  )
   @mock.patch("asset_group_creation.AssetGroupService.create_asset_group")
   def test_generate_mandatory_assets_for_asset_group_calls_create_asset_group(
       self,
       mock_create_asset_group,
-      mock_create_mandatory_text_assets,
-      mock_consolidate_mandatory_assets_group_operations,
-      mock_create_other_assets_asset_group,
   ):
-    mock_create_mandatory_text_assets.return_value = ["A", "b", "C"]
-    mock_consolidate_mandatory_assets_group_operations.return_value = [
-        {"Test": "test"}
-    ]
-    mock_create_other_assets_asset_group.return_value = [{"Test2": "test2"}]
     self.asset_group_service.generate_mandatory_assets_for_asset_group(
         self.test_asset_group_row,
         "asset/id/1",
@@ -379,108 +368,156 @@ class TestAssetGroupService(unittest.TestCase):
         "12345",
     )
 
-  @mock.patch(
-      "asset_group_creation.AssetGroupService.create_other_assets_asset_group"
-  )
-  @mock.patch(
-      "asset_group_creation.AssetGroupService.consolidate_mandatory_assets_group_operations"
-  )
-  @mock.patch(
-      "asset_group_creation.AssetGroupService.create_mandatory_text_assets"
-  )
-  @mock.patch("asset_group_creation.AssetGroupService.create_asset_group")
-  def test_generate_mandatory_assets_for_asset_group_calls_create_mandatory_text_assets(
-      self,
-      mock_create_asset_group,
-      mock_create_mandatory_text_assets,
-      mock_consolidate_mandatory_assets_group_operations,
-      mock_create_other_assets_asset_group,
-  ):
-    mock_create_mandatory_text_assets.return_value = ["A", "b", "C"]
-    mock_consolidate_mandatory_assets_group_operations.return_value = [
-        {"Test": "test"}
-    ]
-    mock_create_other_assets_asset_group.return_value = [{"Test2": "test2"}]
-    mock_create_asset_group.return_value = [{"Test3": "test3"}]
-    self.asset_group_service.generate_mandatory_assets_for_asset_group(
-        self.test_asset_group_row,
-        "asset/id/1",
-        "asset/group/name/1",
-        ["Test AN", "12345", "Test Campaign 1", "Campaign id"],
-    )
-    mock_create_mandatory_text_assets.assert_has_calls([
-        mock.call(["Text 1", "Text 2", "Text 3"], "12345"),
-        mock.call(["Text 4", "Text 5"], "12345"),
-    ])
 
-  @mock.patch(
-      "asset_group_creation.AssetGroupService.create_other_assets_asset_group"
+def _make_ads_client() -> client.GoogleAdsClient:
+  """Returns an offline Google Ads API client for the function's version."""
+  return client.GoogleAdsClient(
+      credentials=credentials.AnonymousCredentials(),
+      version=main._API_VERSIONAPI_VERSION,  # pylint: disable=protected-access
+      use_proto_plus=True,
   )
-  @mock.patch(
-      "asset_group_creation.AssetGroupService.consolidate_mandatory_assets_group_operations"
-  )
-  @mock.patch(
-      "asset_group_creation.AssetGroupService.create_mandatory_text_assets"
-  )
-  @mock.patch("asset_group_creation.AssetGroupService.create_asset_group")
-  def test_generate_mandatory_assets_for_asset_group_calls_consolidate_mandatory_assets_group_operations(
-      self,
-      mock_create_asset_group,
-      mock_create_mandatory_text_assets,
-      mock_consolidate_mandatory_assets_group_operations,
-      mock_create_other_assets_asset_group,
-  ):
-    mock_create_mandatory_text_assets.return_value = ["A", "b", "C"]
-    mock_consolidate_mandatory_assets_group_operations.return_value = [
-        {"Test": "test"}
-    ]
-    mock_create_other_assets_asset_group.return_value = [{"Test2": "test2"}]
-    mock_create_asset_group.return_value = [{"Test3": "test3"}]
-    self.asset_group_service.generate_mandatory_assets_for_asset_group(
-        self.test_asset_group_row,
-        "asset/id/1",
-        "asset/group/name/1",
-        ["Test AN", "12345", "Test Campaign 1", "Campaign id"],
-    )
-    mock_consolidate_mandatory_assets_group_operations.assert_has_calls([
-        mock.call(["A", "b", "C"], "HEADLINE", "asset/id/1", "12345"),
-        mock.call(["A", "b", "C"], "DESCRIPTION", "asset/id/1", "12345"),
-    ])
 
-  @mock.patch(
-      "asset_group_creation.AssetGroupService.create_other_assets_asset_group"
-  )
-  @mock.patch(
-      "asset_group_creation.AssetGroupService.consolidate_mandatory_assets_group_operations"
-  )
-  @mock.patch(
-      "asset_group_creation.AssetGroupService.create_mandatory_text_assets"
-  )
-  def test_generate_mandatory_assets_for_asset_group_calls_create_other_assets(
-      self,
-      mock_create_mandatory_text_assets,
-      mock_consolidate_mandatory_assets_group_operations,
-      mock_create_other_assets_asset_group,
-  ):
-    mock_create_mandatory_text_assets.return_value = ["A", "b", "C"]
-    mock_consolidate_mandatory_assets_group_operations.return_value = [
-        {"Test": "test"}
-    ]
-    mock_create_other_assets_asset_group.return_value = [{"Test2": "test2"}]
-    self.asset_group_service.generate_mandatory_assets_for_asset_group(
-        self.test_asset_group_row,
-        "asset/id/1",
-        "asset/group/name/1",
-        ["Test AN", "12345", "Test Campaign 1", "Campaign id"],
+
+def _make_asset_group_row() -> list[str]:
+  """Returns a valid NewAssetGroups row (columns A to T)."""
+  return [
+      "",
+      "",
+      "Test account",
+      "Test campaign",
+      "Test asset group",
+      data_references.ApiStatus.paused,
+      "https://www.example.com",
+      "https://m.example.com",
+      "path1",
+      "path2",
+      "Headline 1",
+      "Headline 2",
+      "Headline 3",
+      "Description 1",
+      "Description 2",
+      "Long headline",
+      "Business name",
+      "https://www.example.com/marketing.png",
+      "https://www.example.com/square.png",
+      "https://www.example.com/logo.png",
+  ]
+
+
+def _operation_type(operation) -> str:
+  """Returns which operation a MutateOperation holds, like "asset_operation"."""
+  return type(operation).pb(operation).WhichOneof("operation")
+
+
+class AssetGroupOperationsTest(unittest.TestCase):
+  """Builds real operations with an offline client. No request is sent."""
+
+  def setUp(self):
+    super().setUp()
+    ads_client = _make_ads_client()
+    self.google_ads_service = mock.Mock()
+    self.sheet_service = mock.MagicMock()
+    drive_service = mock.Mock()
+    drive_service.download_asset_content.return_value = b"image bytes"
+    asset_service = AssetService(
+        ads_client, self.google_ads_service, self.sheet_service, drive_service
     )
-    mock_create_other_assets_asset_group.assert_called_once_with(
-        [
-            "Text 6",
-            "Text 7",
-            "https://example.com",
-            "https://square.com",
-            "https://logo.com",
+    self.asset_group_service = AssetGroupService(
+        self.google_ads_service, self.sheet_service, asset_service, ads_client
+    )
+
+  def _generate_operations(self, row):
+    return self.asset_group_service.generate_mandatory_assets_for_asset_group(
+        row, -1000, "Test asset group", _CAMPAIGN_DETAILS
+    )
+
+  def test_puts_the_asset_group_first_then_all_assets_then_all_links(self):
+    operations = self._generate_operations(_make_asset_group_row())
+
+    self.assertEqual(
+        [_operation_type(operation) for operation in operations],
+        ["asset_group_operation"]
+        + ["asset_operation"] * 10
+        + ["asset_group_asset_operation"] * 10,
+    )
+
+  def test_links_each_new_asset_to_the_new_asset_group(self):
+    operations = self._generate_operations(_make_asset_group_row())
+
+    asset_group = operations[0].asset_group_operation.create
+    assets = [
+        operation.asset_operation.create for operation in operations[1:11]
+    ]
+    links = [
+        operation.asset_group_asset_operation.create
+        for operation in operations[11:]
+    ]
+    self.assertEqual(
+        [link.asset for link in links],
+        [asset.resource_name for asset in assets],
+    )
+    self.assertEqual(
+        {link.asset_group for link in links}, {asset_group.resource_name}
+    )
+    self.assertEqual(
+        [link.field_type.name for link in links],
+        ["HEADLINE"] * 3
+        + ["DESCRIPTION"] * 2
+        + [
+            "LONG_HEADLINE",
+            "BUSINESS_NAME",
+            "MARKETING_IMAGE",
+            "SQUARE_MARKETING_IMAGE",
+            "LOGO",
         ],
-        "asset/id/1",
-        "12345",
+    )
+    self.assertEqual(
+        [asset.text_asset.text for asset in assets[:7]],
+        _make_asset_group_row()[10:17],
+    )
+
+  def test_creates_the_text_assets_in_the_same_request(self):
+    self._generate_operations(_make_asset_group_row())
+
+    # Nothing is sent to Google Ads before the one request with all
+    # operations, so a failed asset group leaves no assets behind.
+    self.assertEqual(self.google_ads_service.mock_calls, [])
+
+  def test_row_with_a_missing_value_gets_an_error_and_next_rows_go_on(self):
+    bad_row = _make_asset_group_row()
+    bad_row[data_references.newAssetGroupsColumnMap.HEADLINE2] = ""
+    self.sheet_service.get_sheet_row.return_value = _CAMPAIGN_DETAILS
+    self.google_ads_service.bulk_mutate.return_value = (None, "Ads API error")
+
+    self.asset_group_service.process_asset_group_data_and_create(
+        [bad_row, _make_asset_group_row()], [list(_CAMPAIGN_DETAILS)]
+    )
+
+    self.google_ads_service.bulk_mutate.assert_called_once()
+    updates = self.sheet_service.variable_update_sheet_status.call_args_list
+    self.assertEqual(
+        [
+            (update.args[0], update.kwargs["error_message"])
+            for update in updates
+        ],
+        [
+            (0, "Asset text is required to create a HEADLINE Asset"),
+            (1, "Ads API error"),
+        ],
+    )
+
+  def test_row_without_a_campaign_gets_an_error_and_next_rows_go_on(self):
+    self.sheet_service.get_sheet_row.side_effect = [None, _CAMPAIGN_DETAILS]
+    self.google_ads_service.bulk_mutate.return_value = (None, "Ads API error")
+
+    self.asset_group_service.process_asset_group_data_and_create(
+        [_make_asset_group_row(), _make_asset_group_row()],
+        [list(_CAMPAIGN_DETAILS)],
+    )
+
+    self.google_ads_service.bulk_mutate.assert_called_once()
+    updates = self.sheet_service.variable_update_sheet_status.call_args_list
+    self.assertEqual(
+        updates[0].kwargs["error_message"],
+        "No Campaign details for this Asset Group",
     )

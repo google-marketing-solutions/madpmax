@@ -22,6 +22,23 @@ from sheet_api import SheetsService
 import utils
 import validators
 
+_Column = data_references.newAssetGroupsColumnMap
+_AssetType = data_references.AssetTypes
+
+# The asset columns of a NewAssetGroups row, with the asset type of each.
+_ASSET_COLUMNS: tuple[tuple[_Column, str], ...] = (
+    (_Column.HEADLINE1, _AssetType.headline),
+    (_Column.HEADLINE2, _AssetType.headline),
+    (_Column.HEADLINE3, _AssetType.headline),
+    (_Column.DESCRIPTION1, _AssetType.description),
+    (_Column.DESCRIPTION2, _AssetType.description),
+    (_Column.LONG_HEADLINE, _AssetType.long_headline),
+    (_Column.BUSINESS_NAME, _AssetType.business_name),
+    (_Column.MARKETING_IMAGE, _AssetType.marketing_image),
+    (_Column.SQUARE_MARKETING_IMAGE, _AssetType.square_image),
+    (_Column.LOGO, _AssetType.square_logo),
+)
+
 
 class AssetGroupService:
   """Class for Campaign Creation.
@@ -89,14 +106,31 @@ class AssetGroupService:
               data_references.SheetNames.new_asset_groups,
               self.sheet_service,
           )
+          continue
 
         asset_group_id = self.asset_group_temp_id
         # Increment temp id for next Asset Group
         self.asset_group_temp_id -= 1
 
-        operations = self.generate_mandatory_assets_for_asset_group(
-            asset_group_row, asset_group_id, asset_group_name, campaign_details
-        )
+        try:
+          operations = self.generate_mandatory_assets_for_asset_group(
+              asset_group_row,
+              asset_group_id,
+              asset_group_name,
+              campaign_details,
+          )
+        except ValueError as e:
+          # Nothing was sent to Google Ads yet. The row gets the error, and the
+          # next rows are still uploaded.
+          utils.process_api_response_and_errors(
+              None,
+              str(e),
+              index,
+              self.sheet_id,
+              data_references.SheetNames.new_asset_groups,
+              self.sheet_service,
+          )
+          continue
 
         response, error_message = self.google_ads_service.bulk_mutate(
             operations,
@@ -120,215 +154,70 @@ class AssetGroupService:
       asset_group_name: str,
       campaign_details: Sequence[str | int],
   ) -> Sequence[
-      tuple[ads_api.AssetOperation, ads_api.AssetGroupOperation]
+      ads_api.AssetGroupOperation
+      | ads_api.AssetOperation
       | ads_api.AssetToAssetGroupOperation
   ]:
-    """Logic to create mandatory assets for asset group into one dictionary.
+    """Builds the operations that create an asset group and all its assets.
 
-    When creating the API operations for a new Asset Group, the API expects
-    the operations in a specific order. First 3 headlines and 2 descriptions,
-    and consequently all other asset operations can be appended.
-    This function consolidates all mandatory assets for asset group
-    in the correct order and returns a list of operations to send to the API.
+    The operations are sent to Google Ads in one request, so either the asset
+    group and all its assets are created, or nothing is. They come in this
+    order:
+
+    1. The asset group. It's first because the new asset group's ID is read
+       from the first result after the upload.
+    2. The new assets: headlines, descriptions, long headline, business name,
+       images and logo.
+    3. The links between the new assets and the asset group.
+
+    The asset and link operations must not alternate. Google Ads checks the
+    minimum number of headlines and descriptions on each run of links in a
+    row, so alternating operations fail with "not enough headline assets".
 
     Args:
       asset_group_row: List of asset group values.
-      asset_group_id: Google Ads Asset Group id
+      asset_group_id: Temporary ID of the new asset group.
       asset_group_name: Name of the asset group.
       campaign_details: List of campaign data.
 
     Returns:
-      List of Assets Operations from creating assets and tuple of Assets
-      Operations and Asset Group Operation from appending Assets to Asset Group.
+      The operations, in the order above.
+
+    Raises:
+      ValueError: If a value in the row is missing or not valid.
     """
-    operations = []
     campaign_id = campaign_details[data_references.CampaignList.campaign_id]
     customer_id = campaign_details[data_references.CampaignList.customer_id]
 
-    operations.append(
-        self.create_asset_group(
-            asset_group_name,
-            asset_group_row[
-                data_references.newAssetGroupsColumnMap.ASSET_GROUP_STATUS.value
-            ],
-            asset_group_row[
-                data_references.newAssetGroupsColumnMap.FINAL_URL.value
-            ],
-            asset_group_row[
-                data_references.newAssetGroupsColumnMap.MOBILE_URL.value
-            ],
-            asset_group_row[
-                data_references.newAssetGroupsColumnMap.PATH1.value
-            ],
-            asset_group_row[
-                data_references.newAssetGroupsColumnMap.PATH2.value
-            ],
-            asset_group_id,
-            campaign_id,
-            customer_id,
-        )
-    )
-
-    # Create 3 mandatory headline assets, extend them to Bulk Operations Object.
-    headline_data = asset_group_row[
-        data_references.newAssetGroupsColumnMap.HEADLINE1.value : data_references.newAssetGroupsColumnMap.HEADLINE3.value
-        + 1
-    ]
-    headlines = self.create_mandatory_text_assets(
-        headline_data,
+    asset_group_operation = self.create_asset_group(
+        asset_group_name,
+        asset_group_row[_Column.ASSET_GROUP_STATUS],
+        asset_group_row[_Column.FINAL_URL],
+        asset_group_row[_Column.MOBILE_URL],
+        asset_group_row[_Column.PATH1],
+        asset_group_row[_Column.PATH2],
+        asset_group_id,
+        campaign_id,
         customer_id,
     )
-    operations.extend(
-        self.consolidate_mandatory_assets_group_operations(
-            headlines,
-            data_references.AssetTypes.headline,
-            asset_group_id,
-            customer_id,
-        )
-    )
 
-    # Create 2 mandatory description assets and extend them to Bulk
-    # Operations Object.
-    descriptions = asset_group_row[
-        data_references.newAssetGroupsColumnMap.DESCRIPTION1.value : data_references.newAssetGroupsColumnMap.DESCRIPTION2.value
-        + 1
-    ]
-    description_resource_names = self.create_mandatory_text_assets(
-        descriptions,
-        customer_id,
-    )
-    operations.extend(
-        self.consolidate_mandatory_assets_group_operations(
-            description_resource_names,
-            data_references.AssetTypes.description,
-            asset_group_id,
-            customer_id,
-        )
-    )
-
-    # Create all other mandatory assets and extend them to
-    # Bulk Operations Object.
-    # These asset types can be created and assigned to the new asset group
-    # in one and the same bulk operation.
-    operations.extend(
-        self.create_other_assets_asset_group(
-            asset_group_row[
-                data_references.newAssetGroupsColumnMap.LONG_HEADLINE.value : data_references.newAssetGroupsColumnMap.LOGO.value
-                + 1
-            ],
-            asset_group_id,
-            customer_id,
-        )
-    )
-
-    return operations
-
-  def create_other_assets_asset_group(
-      self, assets: Sequence[str], asset_group_id: str, customer_id: int
-  ) -> Sequence[tuple[ads_api.AssetOperation, ads_api.AssetGroupOperation]]:
-    """Logic to create mandatory other assets for asset group.
-
-    When creating the API operations for a new Asset Group. The API expects
-    the operations in a specific order. First 3 headlines and 2 descriptions,
-    and consequently all other asset operations can be appended.
-    This function generates the other assets (Image, Logo, Business name, etc.)
-    creation operations and the operations to assign these assets to the
-    assetgroup and returns the operations object.
-
-    Args:
-      assets: ARRAY of STRINGS, asset values.
-      asset_group_id: STR Google Ads Asset Group id.
-      customer_id: INT Google Ads customer id.
-
-    Returns:
-      ARRAY of Assets and Asset Group : Google Ads API Operation objects.
-    """
-    operations = []
-
-    for index, asset_value in enumerate(assets):
-      col_num = (
-          data_references.newAssetGroupsColumnMap.LONG_HEADLINE.value + index
-      )
-      asset_type = data_references.newAssetGroupsColumnMap(col_num).name
-
+    asset_operations = []
+    link_operations = []
+    for column, asset_type in _ASSET_COLUMNS:
       asset_operation = self.asset_service.create_asset(
-          asset_type, asset_value, customer_id
+          asset_type, asset_group_row[column], customer_id
       )
-      resource_name = asset_operation.asset_operation.create.resource_name
-
-      if resource_name:
-        asset_group_asset_operation = (
-            self.asset_service.add_asset_to_asset_group(
-                resource_name, asset_group_id, asset_type, customer_id
-            )
-        )
-
-        operations.extend([asset_operation, asset_group_asset_operation])
-
-    return operations
-
-  def consolidate_mandatory_assets_group_operations(
-      self,
-      resource_names: Sequence[str],
-      asset_type: str,
-      asset_group_id: str,
-      customer_id: str,
-  ) -> Sequence[ads_api.AssetToAssetGroupOperation]:
-    """Logic to create mandatory text assets for asset group.
-
-    When creating the API operations for a new Asset Group. The API expects
-    the operations in a specific order. 3 headlines and 2 descriptions. This
-    function creates the asset group assignment operations to assign existing
-    text assets in Google ads to the new asset group.
-
-    Args:
-      resource_names: ARRAY of STRINGS, consisting of Google Ads Resource names.
-      asset_type: ENUM The asset type that is created, HEADLINE, DESCRIPTION.
-      asset_group_id: Google Ads Asset Group id.
-      customer_id: Google Ads customer id.
-
-    Returns:
-      ARRAY of Objects: Google Ads API Operation objects for asset assignment.
-    """
-    operations = []
-    for resource_name in resource_names:
-      operations.append(
+      asset_operations.append(asset_operation)
+      link_operations.append(
           self.asset_service.add_asset_to_asset_group(
-              resource_name, asset_group_id, asset_type, customer_id
+              asset_operation.asset_operation.create.resource_name,
+              asset_group_id,
+              asset_type,
+              customer_id,
           )
       )
 
-    return operations
-
-  def create_mandatory_text_assets(
-      self, text_assets: Sequence[str], customer_id: str
-  ) -> Sequence[str]:
-    """Logic to create mandatory text assets for asset group.
-
-    When creating the API operations for a new Asset Group. The API expects
-    the operations in a specific order. 3 headlines and 2 descriptions, need
-    to pre-exist in Google Ads, and should be added with their definite
-    resource names to the Asset Group Operations object. This function creates
-    the mandatory text assets in Google ads and returns the definite resource
-    names.
-
-    Args:
-      text_assets: ARRAY of STRINGS, text asset values.
-      customer_id: Google Ads customer id.
-
-    Returns:
-      ARRAY of STRINGS, consisting of Google Ads Resource names.
-    """
-    operations = []
-
-    for text in text_assets:
-      operations.append(self.asset_service.create_text_asset(text, customer_id))
-
-    resource_names = self.google_ads_service.create_multiple_text_assets(
-        operations, customer_id
-    )
-
-    return resource_names
+    return [asset_group_operation, *asset_operations, *link_operations]
 
   def create_asset_group(
       self,
@@ -392,7 +281,6 @@ class AssetGroupService:
       raise ValueError(
         f"Display path 2 '{asset_group_path2}' has more than 15 characters"
       )
-
 
     mutate_operation = self._google_ads_client.get_type("MutateOperation")
     asset_group = mutate_operation.asset_group_operation.create
