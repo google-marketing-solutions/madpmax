@@ -14,6 +14,7 @@
 """Provides functionality to create campaigns."""
 
 import datetime
+import math
 from typing import Mapping
 import uuid
 from absl import logging
@@ -27,6 +28,20 @@ import utils
 _CUSTOMER_ID: str = "customer_id"
 _OPERATIONS: str = "operations"
 _ERROR_LOG: str = "error_log"
+
+
+def _is_positive_number(value: str) -> bool:
+  """Returns True if value is a finite number above zero, like "5" or "2.5"."""
+  try:
+    number = float(value)
+  except ValueError:
+    return False
+  return math.isfinite(number) and number > 0
+
+
+def _to_micros(value: str) -> int:
+  """Converts an amount like "2.5" to Google Ads micros (2500000)."""
+  return int(round(float(value) * 1_000_000))
 
 
 class CampaignService:
@@ -165,29 +180,24 @@ class CampaignService:
 
   def create_campaign_budget_operation(
       self, customer_id: str, budget: str, budget_delivery_method: str
-  ) -> tuple[ads_api.BudgetOperation | None, str]:
+  ) -> ads_api.BudgetOperation:
     """Set up mutate object for creating campaign and budget for the campaign.
 
     Args:
       customer_id: Google ads customer id.
-      budget: Budget for the campaign.
+      budget: Budget for the campaign, for example "70" or "70.5".
       budget_delivery_method: The delivery method that determines the rate at
         which the campaign budget is spent. STANDARD or ACCELERATED
 
     Returns:
-       A tuple (ads_api.BudgetOperation, error_message), where
-       ads_api.BudgetOperation is a
-       Google Ads API MutateOperation for a campaign budget, and error_message
-       is a string, containing the optional error message.
+      Google Ads API MutateOperation for a campaign budget.
 
     Raises:
       ValueError: In case budget or budget_delivery_method are not in required
           format.
     """
-    if not budget.isnumeric():
-      raise ValueError("Campaign Budget should be a number.")
-
-    budget = float(budget)
+    if not _is_positive_number(budget):
+      raise ValueError("Campaign Budget should be a positive number.")
 
     if budget_delivery_method not in ("STANDARD", "ACCELERATED"):
       raise ValueError(
@@ -198,7 +208,7 @@ class CampaignService:
     campaign_budget_operation = mutate_operation.campaign_budget_operation
     campaign_budget = campaign_budget_operation.create
     campaign_budget.name = f"Performance Max campaign budget #{uuid.uuid4()}"
-    campaign_budget.amount_micros = budget * 1000000
+    campaign_budget.amount_micros = _to_micros(budget)
     campaign_budget.delivery_method = budget_delivery_method
     campaign_budget.explicitly_shared = False
 
@@ -221,7 +231,7 @@ class CampaignService:
       end_date: str,
       eu_political_ads: str,
       brand_guidelines_enabled: bool = False,
-  ) -> tuple[ads_api.CampaignOperation | None, str]:
+  ) -> ads_api.CampaignOperation:
     """Creates a MutateOperation that creates a new Performance Max campaign.
 
     A temporary ID will be assigned to this campaign so that it can
@@ -231,10 +241,12 @@ class CampaignService:
       customer_id: Google ads customer id.
       campaign_name: Name for the campaign.
       campaign_status: ENABLED or PAUSED
-      target_roas: The chosen revenue (based on conversion data) per unit of
-        spend. Value must be between 0.01 and 1000.0, inclusive.
-      target_cpa: Average CPA target. This target should be greater than or
-        equal to minimum billable unit based on the currency for the account.
+      target_roas: Optional. The chosen revenue (based on conversion data) per
+        unit of spend, for example "3.5". Value must be between 0.01 and
+        1000.0, inclusive. Blank means no target.
+      target_cpa: Optional. Average CPA target, for example "2.5". This target
+        should be greater than or equal to minimum billable unit based on the
+        currency for the account. Blank means no target.
       bidding_strategy: MaximizeConversions or MaximizeConversionValue bidding
         strategy.
       start_date: Start time for the campaign in format 'YYYY-MM-DD'.
@@ -244,45 +256,49 @@ class CampaignService:
       brand_guidelines_enabled: Set if the campaign is enabled for brand guidelines.
 
     Returns:
-      A tuple (ads_api.CampaignOperation, error_message), where
-      ads_api.CampaignOperation is a
-      Google Ads API MutateOperation for a pmax campaign, and error_message
-      is a string, containing the optional error message.
+      Google Ads API MutateOperation for a Performance Max campaign.
 
     Raises:
-      ValueError: In case Target Roas or Target CPA is not a number.
+      ValueError: If the bidding strategy is unknown, or if Target ROAS or
+        Target CPA isn't blank or a positive number.
     """
     mutate_operation = self._google_ads_client.get_type("MutateOperation")
     campaign = mutate_operation.campaign_operation.create
     campaign.name = campaign_name
 
     if bidding_strategy == "MaximizeConversions":
-      if target_cpa.isnumeric():
-        campaign.bidding_strategy_type = (
-            self._google_ads_client.enums.BiddingStrategyTypeEnum.MAXIMIZE_CONVERSIONS
+      campaign.bidding_strategy_type = (
+          self._google_ads_client.enums.BiddingStrategyTypeEnum.MAXIMIZE_CONVERSIONS
+      )
+      if not target_cpa.strip():
+        # An empty MaximizeConversions message means no CPA target.
+        campaign.maximize_conversions = self._google_ads_client.get_type(
+            "MaximizeConversions"
         )
-        campaign.maximize_conversions.target_cpa_micros = (
-            float(target_cpa) * 1000000
-        )
+      elif _is_positive_number(target_cpa):
+        campaign.maximize_conversions.target_cpa_micros = _to_micros(target_cpa)
       else:
         raise ValueError(
-            "Target CPA can't be empty for MaximizeConversions bidding"
-            " strategy."
+            "Target CPA should be a positive number, or blank for no target."
         )
     elif bidding_strategy == "MaximizeConversionValue":
-      if target_roas.isnumeric():
-        campaign.bidding_strategy_type = (
-            self._google_ads_client.enums.BiddingStrategyTypeEnum.MAXIMIZE_CONVERSION_VALUE
+      campaign.bidding_strategy_type = (
+          self._google_ads_client.enums.BiddingStrategyTypeEnum.MAXIMIZE_CONVERSION_VALUE
+      )
+      if not target_roas.strip():
+        # An empty MaximizeConversionValue message means no ROAS target.
+        campaign.maximize_conversion_value = self._google_ads_client.get_type(
+            "MaximizeConversionValue"
         )
+      elif _is_positive_number(target_roas):
         campaign.maximize_conversion_value.target_roas = float(target_roas)
       else:
         raise ValueError(
-            "Target ROAS can't be empty for MaximizeConversionValue bidding"
-            " strategy."
+            "Target ROAS should be a positive number, or blank for no target."
         )
     else:
       raise ValueError(
-          "Bidding Stratedy should be either MaximizeConversions or"
+          "Bidding Strategy should be either MaximizeConversions or"
           " MaximizeConversionValue."
       )
 

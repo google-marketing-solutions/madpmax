@@ -28,6 +28,7 @@ from google.auth import credentials
 import main
 
 _CUSTOMER_ID = "1234567890"
+_NOT_POSITIVE_NUMBERS = ("0", "-5", "nan", "inf", "ten")
 
 
 def _make_ads_client() -> client.GoogleAdsClient:
@@ -95,9 +96,40 @@ class CampaignServiceTest(unittest.TestCase):
 
     self.assertEqual(campaign.maximize_conversion_value.target_roas, 3.0)
 
-  def test_rejects_empty_target_cpa_for_maximize_conversions(self):
-    with self.assertRaisesRegex(ValueError, "Target CPA can't be empty"):
-      self._create_campaign(target_cpa="")
+  def test_accepts_decimal_targets(self):
+    cpa_campaign = self._create_campaign(target_cpa="2.5")
+    roas_campaign = self._create_campaign(
+        bidding_strategy="MaximizeConversionValue", target_roas="3.5"
+    )
+
+    self.assertEqual(
+        cpa_campaign.maximize_conversions.target_cpa_micros, 2_500_000
+    )
+    self.assertEqual(roas_campaign.maximize_conversion_value.target_roas, 3.5)
+
+  def test_blank_target_cpa_means_no_target(self):
+    campaign = self._create_campaign(target_cpa=" ")
+
+    self.assertIn("maximize_conversions", campaign)
+    self.assertEqual(campaign.maximize_conversions.target_cpa_micros, 0)
+
+  def test_blank_target_roas_means_no_target(self):
+    campaign = self._create_campaign(
+        bidding_strategy="MaximizeConversionValue", target_roas=""
+    )
+
+    self.assertIn("maximize_conversion_value", campaign)
+    self.assertEqual(campaign.maximize_conversion_value.target_roas, 0)
+
+  def test_rejects_targets_that_are_not_positive_numbers(self):
+    for value in _NOT_POSITIVE_NUMBERS:
+      with self.subTest(value=value):
+        with self.assertRaisesRegex(ValueError, "Target CPA should be"):
+          self._create_campaign(target_cpa=value)
+        with self.assertRaisesRegex(ValueError, "Target ROAS should be"):
+          self._create_campaign(
+              bidding_strategy="MaximizeConversionValue", target_roas=value
+          )
 
   def test_creates_a_paused_performance_max_campaign(self):
     campaign = self._create_campaign()
@@ -114,11 +146,24 @@ class CampaignServiceTest(unittest.TestCase):
     self.assertEqual(budget.amount_micros, 10_000_000)
     self.assertEqual(budget.delivery_method.name, "STANDARD")
 
-  def test_budget_operation_rejects_a_non_numeric_budget(self):
-    with self.assertRaisesRegex(ValueError, "should be a number"):
-      self.campaign_service.create_campaign_budget_operation(
-          _CUSTOMER_ID, "ten", "STANDARD"
-      )
+  def test_budget_operation_accepts_a_decimal_budget(self):
+    # 50.35 * 1,000,000 is 50349999.99... in floating point, so it's rounded.
+    operation = self.campaign_service.create_campaign_budget_operation(
+        _CUSTOMER_ID, "50.35", "STANDARD"
+    )
+
+    budget = operation.campaign_budget_operation.create
+    self.assertEqual(budget.amount_micros, 50_350_000)
+
+  def test_budget_operation_rejects_a_budget_that_is_not_a_positive_number(
+      self,
+  ):
+    for budget in ("", *_NOT_POSITIVE_NUMBERS):
+      with self.subTest(budget=budget):
+        with self.assertRaisesRegex(ValueError, "should be a positive number"):
+          self.campaign_service.create_campaign_budget_operation(
+              _CUSTOMER_ID, budget, "STANDARD"
+          )
 
 
 if __name__ == "__main__":
