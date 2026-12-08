@@ -23,6 +23,7 @@ Follow these steps for each component:
 **New Asset Groups (NewAssetGroup tab)**:
  1. Select the account and campaign.
   Note: Pay attention to the minimum requirements for new asset groups (check column B).
+  Note: If the campaign uses brand guidelines, its business name and logo are set on the campaign in Google Ads. Mad PMax then leaves out the Business Name and Logo columns, and you can leave them blank even if column B says they're missing.
  1. Enter the asset group details.
  2. Click "Upload to Google Ads"
 
