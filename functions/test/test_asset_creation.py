@@ -15,8 +15,41 @@
 
 import unittest
 from unittest import mock
+from asset_creation import _ASSET_GROUP_NOT_FOUND_ERROR  # pylint: disable=g-importing-member
+from asset_creation import _BRAND_GUIDELINES_ERROR  # pylint: disable=g-importing-member
 from asset_creation import AssetService
 import data_references
+from google.ads.googleads import client
+from google.auth import credentials
+import main
+
+_ASSET_GROUP_DETAILS = (
+    "Test account",
+    "1234567890",
+    "Test campaign",
+    "111",
+    "Test asset group",
+    "222",
+)
+
+
+def _make_asset_row(asset_type: str) -> list[str]:
+  """Returns an Assets row (columns A to I) of the given type.
+
+  Args:
+    asset_type: Value of the asset type column.
+  """
+  return [
+      "",
+      "",
+      "Test account",
+      "Test campaign",
+      "Test asset group",
+      asset_type,
+      "Test text",
+      "",
+      "https://www.example.com/logo.png",
+  ]
 
 
 class TestAssetOperationResourceName:
@@ -41,6 +74,7 @@ class TestAssetService(unittest.TestCase):
 
   def setUp(self):
     self.google_ads_service = mock.Mock()
+    self.google_ads_service.is_brand_guidelines_enabled.return_value = False
     self._google_ads_client = mock.Mock()
     self.sheet_service = mock.MagicMock()
     self.drive_service = mock.MagicMock()
@@ -245,6 +279,114 @@ class TestAssetService(unittest.TestCase):
         ValueError, f"Couldn't update Assets \n Attention! Error!"
     ):
       self.asset_service.upload_assets_to_sheet(operations, {}, ["Test"])
+
+
+class BrandGuidelinesAssetsTest(unittest.TestCase):
+  """Assets tab rows on campaigns with brand guidelines. No request is sent."""
+
+  def setUp(self):
+    super().setUp()
+    self.ads_client = client.GoogleAdsClient(
+        credentials=credentials.AnonymousCredentials(),
+        version=main._API_VERSIONAPI_VERSION,  # pylint: disable=protected-access
+        use_proto_plus=True,
+    )
+    self.google_ads_service = mock.Mock()
+    self.google_ads_service.is_brand_guidelines_enabled.return_value = True
+    self.google_ads_service.bulk_mutate.return_value = (None, None)
+    self.sheet_service = mock.MagicMock()
+    self.sheet_service.get_sheet_row.return_value = _ASSET_GROUP_DETAILS
+    self.asset_service = AssetService(
+        self.ads_client,
+        self.google_ads_service,
+        self.sheet_service,
+        mock.Mock(),
+    )
+
+  def _upload(self, rows):
+    self.asset_service.process_asset_data_and_create(
+        rows, [list(_ASSET_GROUP_DETAILS)]
+    )
+    return self.sheet_service.bulk_update_sheet_status.call_args.args[4]
+
+  def test_brand_assets_on_a_brand_guidelines_campaign_get_a_row_error(self):
+    rows = [
+        _make_asset_row(data_references.AssetTypes.business_name),
+        _make_asset_row(data_references.AssetTypes.square_logo),
+        _make_asset_row(data_references.AssetTypes.landscape_logo),
+    ]
+
+    results = self._upload(rows)
+
+    self.assertEqual(
+        {row: result["message"] for row, result in results.items()},
+        {
+            0: _BRAND_GUIDELINES_ERROR,
+            1: _BRAND_GUIDELINES_ERROR,
+            2: _BRAND_GUIDELINES_ERROR,
+        },
+    )
+    self.google_ads_service.is_brand_guidelines_enabled.assert_called_once_with(
+        "1234567890", "111"
+    )
+    self.google_ads_service.bulk_mutate.assert_not_called()
+
+  def test_brand_assets_on_a_normal_campaign_are_uploaded(self):
+    self.google_ads_service.is_brand_guidelines_enabled.return_value = False
+
+    results = self._upload(
+        [_make_asset_row(data_references.AssetTypes.business_name)]
+    )
+
+    self.assertEqual(results, {})
+    operations = self.google_ads_service.bulk_mutate.call_args.args[0]
+    self.assertEqual(len(operations), 2)
+
+  def test_other_asset_types_do_not_read_the_setting(self):
+    self._upload([_make_asset_row(data_references.AssetTypes.headline)])
+
+    self.google_ads_service.is_brand_guidelines_enabled.assert_not_called()
+    self.google_ads_service.bulk_mutate.assert_called_once()
+
+  def test_failed_lookup_gets_a_row_error(self):
+    self.google_ads_service.is_brand_guidelines_enabled.side_effect = (
+        ValueError("Campaign 111 wasn't found in Google Ads.")
+    )
+
+    results = self._upload(
+        [_make_asset_row(data_references.AssetTypes.square_logo)]
+    )
+
+    self.assertEqual(
+        results[0]["message"],
+        "Couldn't read the campaign's brand guidelines setting: Campaign 111"
+        " wasn't found in Google Ads.",
+    )
+    self.google_ads_service.bulk_mutate.assert_not_called()
+
+  def test_missing_asset_group_gets_a_row_error_and_next_rows_go_on(self):
+    self.sheet_service.get_sheet_row.side_effect = [None, _ASSET_GROUP_DETAILS]
+
+    results = self._upload(
+        [
+            _make_asset_row(data_references.AssetTypes.headline),
+            _make_asset_row(data_references.AssetTypes.headline),
+        ]
+    )
+
+    self.assertEqual(
+        {row: result["message"] for row, result in results.items()},
+        {0: _ASSET_GROUP_NOT_FOUND_ERROR},
+    )
+    operations = self.google_ads_service.bulk_mutate.call_args.args[0]
+    self.assertEqual(len(operations), 2)
+
+  def test_skips_empty_rows_quietly(self):
+    results = self._upload([[], ["", ""], ["", "", "", "", "", "HEADLINE"]])
+
+    self.assertEqual(results, {})
+    self.sheet_service.get_sheet_row.assert_not_called()
+    self.google_ads_service.bulk_mutate.assert_not_called()
 
 
 if __name__ == "__main__":
