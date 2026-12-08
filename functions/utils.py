@@ -89,6 +89,7 @@ def process_api_response_and_errors(
     sheet_service: SheetsService,
     campaign_details: Sequence[str | int] = None,
     asset_group_name: str = None,
+    success_message: str = "",
 ) -> None:
   """Processing the API responce and write to spreadsheet.
 
@@ -102,6 +103,8 @@ def process_api_response_and_errors(
     campaign_details: Campaign data from spreadsheet in array form if updating
       Asset Group.
     asset_group_name: Name of the asset groupif updating Asset Group.
+    success_message: Optional note to write to the message column when the
+      upload succeeds. Blank clears the column.
 
   Returns:
     None. Status written to logs and sheet.
@@ -133,7 +136,7 @@ def process_api_response_and_errors(
         sheet_id,
         upload_status_col,
         data_references.RowStatus.uploaded,
-        error_message="",
+        error_message=success_message,
         message_col_id=error_message_col,
         resource_name=sitelink_resource,
         resource_col_id=resource_name_col,

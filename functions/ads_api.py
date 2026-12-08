@@ -543,6 +543,38 @@ class AdService:
         customer_id=customer_id, query=query
     )
 
+  def is_brand_guidelines_enabled(
+      self, customer_id: str, campaign_id: str
+  ) -> bool:
+    """Returns whether a campaign has brand guidelines switched on.
+
+    On such a campaign, the business name and logo belong to the campaign, and
+    Google Ads rejects them on an asset group.
+
+    Args:
+      customer_id: Google ads customer id.
+      campaign_id: Id of the campaign.
+
+    Returns:
+      True if the campaign has brand guidelines switched on.
+
+    Raises:
+      ValueError: If the campaign isn't found in the account.
+      errors.GoogleAdsException: If the search fails.
+    """
+    if not str(campaign_id).isdigit():
+      raise ValueError(f"Campaign id '{campaign_id}' isn't a number.")
+    query = f"""
+        SELECT campaign.brand_guidelines_enabled
+        FROM campaign
+        WHERE campaign.id = {campaign_id}"""
+    rows = self._google_ads_client.get_service("GoogleAdsService").search(
+        customer_id=customer_id, query=query
+    )
+    for row in rows:
+      return bool(row.campaign.brand_guidelines_enabled)
+    raise ValueError(f"Campaign {campaign_id} wasn't found in Google Ads.")
+
   def retrieve_all_campaigns(self, customer_id: str) -> ApiResponse:
     """Retrieve all active pMax campaigns from Google Ads.
 

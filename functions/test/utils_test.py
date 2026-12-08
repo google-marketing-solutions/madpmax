@@ -130,6 +130,28 @@ class TestUtils(unittest.TestCase):
         resource_col_id=data_references.Sitelinks.sitelink_resource,
     )
 
+  def test_process_api_response_and_errors_writes_a_success_message(self):
+    utils.process_api_response_and_errors(
+        mock.MagicMock(),
+        "",
+        2,
+        "sheetid_1234",
+        data_references.SheetNames.new_campaigns,
+        self.sheet_service,
+        success_message="A note",
+    )
+
+    self.sheet_service.variable_update_sheet_status.assert_called_once_with(
+        2,
+        "sheetid_1234",
+        data_references.NewCampaigns.campaign_upload_status,
+        data_references.RowStatus.uploaded,
+        error_message="A note",
+        message_col_id=data_references.NewCampaigns.error_message,
+        resource_name=None,
+        resource_col_id=None,
+    )
+
   def test_process_api_response_and_errors_with_errors(self):
     """Test processing of API Errors.
 
