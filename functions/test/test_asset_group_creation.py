@@ -16,9 +16,11 @@
 import unittest
 from unittest import mock
 from asset_creation import AssetService
+from asset_group_creation import _BRAND_GUIDELINES_NOTE  # pylint: disable=g-importing-member
 from asset_group_creation import AssetGroupService
 import data_references
 from google.ads.googleads import client
+from google.ads.googleads import errors
 from google.auth import credentials
 import main
 import pytest
@@ -416,6 +418,7 @@ class AssetGroupOperationsTest(unittest.TestCase):
     super().setUp()
     ads_client = _make_ads_client()
     self.google_ads_service = mock.Mock()
+    self.google_ads_service.is_brand_guidelines_enabled.return_value = False
     self.sheet_service = mock.MagicMock()
     drive_service = mock.Mock()
     drive_service.download_asset_content.return_value = b"image bytes"
@@ -537,3 +540,123 @@ class AssetGroupOperationsTest(unittest.TestCase):
         updates[0].kwargs["error_message"],
         "No Campaign details for this Asset Group",
     )
+
+
+class BrandGuidelinesTest(unittest.TestCase):
+  """Asset groups on campaigns with brand guidelines. No request is sent."""
+
+  def setUp(self):
+    super().setUp()
+    self.ads_client = _make_ads_client()
+    self.google_ads_service = mock.Mock()
+    self.google_ads_service.is_brand_guidelines_enabled.return_value = True
+    self.google_ads_service.bulk_mutate.return_value = (mock.MagicMock(), "")
+    self.sheet_service = mock.MagicMock()
+    self.sheet_service.get_sheet_row.return_value = _CAMPAIGN_DETAILS
+    drive_service = mock.Mock()
+    drive_service.download_asset_content.return_value = b"image bytes"
+    asset_service = AssetService(
+        self.ads_client,
+        self.google_ads_service,
+        self.sheet_service,
+        drive_service,
+    )
+    self.asset_group_service = AssetGroupService(
+        self.google_ads_service,
+        self.sheet_service,
+        asset_service,
+        self.ads_client,
+    )
+
+  def _upload(self, rows):
+    self.asset_group_service.process_asset_group_data_and_create(
+        rows, [list(_CAMPAIGN_DETAILS)]
+    )
+    return [
+        (update.args[0], update.args[3], update.kwargs["error_message"])
+        for update in (
+            self.sheet_service.variable_update_sheet_status.call_args_list
+        )
+    ]
+
+  def test_leaves_out_business_name_and_logo(self):
+    operations = (
+        self.asset_group_service.generate_mandatory_assets_for_asset_group(
+            _make_asset_group_row(),
+            -1000,
+            "Test asset group",
+            _CAMPAIGN_DETAILS,
+            brand_guidelines_enabled=True,
+        )
+    )
+
+    links = [
+        operation.asset_group_asset_operation.create.field_type.name
+        for operation in operations
+        if _operation_type(operation) == "asset_group_asset_operation"
+    ]
+    self.assertEqual(len(operations), 1 + 8 + 8)
+    self.assertNotIn("BUSINESS_NAME", links)
+    self.assertNotIn("LOGO", links)
+
+  def test_uploads_with_a_note_when_business_name_or_logo_is_filled_in(self):
+    updates = self._upload([_make_asset_group_row()])
+
+    self.google_ads_service.is_brand_guidelines_enabled.assert_called_once_with(
+        _CAMPAIGN_DETAILS[1], _CAMPAIGN_DETAILS[3]
+    )
+    self.assertEqual(
+        updates,
+        [(0, data_references.RowStatus.uploaded, _BRAND_GUIDELINES_NOTE)],
+    )
+
+  def test_uploads_without_a_note_when_both_are_blank(self):
+    row = _make_asset_group_row()
+    row[data_references.newAssetGroupsColumnMap.BUSINESS_NAME] = ""
+    # A blank logo is the last cell, so the Sheets API leaves it out.
+    del row[data_references.newAssetGroupsColumnMap.LOGO]
+
+    updates = self._upload([row])
+
+    self.assertEqual(updates, [(0, data_references.RowStatus.uploaded, "")])
+
+  def test_reads_the_setting_once_per_campaign(self):
+    self._upload([_make_asset_group_row(), _make_asset_group_row()])
+
+    self.google_ads_service.is_brand_guidelines_enabled.assert_called_once()
+    self.assertEqual(self.google_ads_service.bulk_mutate.call_count, 2)
+
+  def test_failed_lookup_gets_a_row_error_and_next_rows_go_on(self):
+    error = self.ads_client.get_type("GoogleAdsError")
+    error.message = "Quota exceeded."
+    failure = self.ads_client.get_type("GoogleAdsFailure")
+    failure.errors.append(error)
+    self.google_ads_service.is_brand_guidelines_enabled.side_effect = [
+        errors.GoogleAdsException(None, None, failure, "request-1"),
+        False,
+    ]
+    self.sheet_service.get_sheet_row.side_effect = [
+        _CAMPAIGN_DETAILS,
+        ("Test account", "1234567890", "Other campaign", "222"),
+    ]
+
+    updates = self._upload([_make_asset_group_row(), _make_asset_group_row()])
+
+    self.assertEqual(
+        updates,
+        [
+            (
+                0,
+                data_references.RowStatus.error,
+                "Couldn't read the campaign's brand guidelines setting:"
+                " Quota exceeded.",
+            ),
+            (1, data_references.RowStatus.uploaded, ""),
+        ],
+    )
+
+  def test_skips_empty_rows_quietly(self):
+    self._upload([[], ["", "SUCCESS"]])
+
+    self.google_ads_service.is_brand_guidelines_enabled.assert_not_called()
+    self.sheet_service.variable_update_sheet_status.assert_not_called()

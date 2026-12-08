@@ -18,6 +18,7 @@ import ads_api
 from asset_creation import AssetService
 import data_references
 from google.ads.googleads import client
+from google.ads.googleads import errors
 from sheet_api import SheetsService
 import utils
 import validators
@@ -38,6 +39,28 @@ _ASSET_COLUMNS: tuple[tuple[_Column, str], ...] = (
     (_Column.SQUARE_MARKETING_IMAGE, _AssetType.square_image),
     (_Column.LOGO, _AssetType.square_logo),
 )
+# Columns A to T of a NewAssetGroups row hold the asset group settings.
+_INPUT_COLUMNS: int = _Column.LOGO + 1
+# On a campaign with brand guidelines, these belong to the campaign.
+_CAMPAIGN_BRAND_ASSET_TYPES: frozenset[str] = frozenset(
+    {_AssetType.business_name, _AssetType.square_logo}
+)
+_BRAND_GUIDELINES_NOTE: str = (
+    "Business name and logo come from the campaign's brand guidelines; the"
+    " values in this row weren't used."
+)
+
+
+def _pad_row(row: Sequence[str | int]) -> list[str | int]:
+  """Adds the blank cells that the Sheets API leaves out at the end of a row."""
+  return list(row) + [""] * (_INPUT_COLUMNS - len(row))
+
+
+def _error_text(error: ValueError | errors.GoogleAdsException) -> str:
+  """Returns a short, readable message for an error."""
+  if isinstance(error, errors.GoogleAdsException):
+    return "; ".join(detail.message for detail in error.failure.errors)
+  return str(error)
 
 
 class AssetGroupService:
@@ -71,6 +94,7 @@ class AssetGroupService:
     self.prev_customer_id = None
     self.asset_group_temp_id = -1000
     self.sheet_id = self.sheet_service.get_sheet_id("NewAssetGroups")
+    self._brand_guidelines_by_campaign: dict[tuple[str, str], bool] = {}
 
   def process_asset_group_data_and_create(
       self,
@@ -84,11 +108,18 @@ class AssetGroupService:
       campaign_data: Campaign data from spreadsheet in array form.
     """
     for index, asset_group_row in enumerate(asset_group_data):
+      asset_group_row = _pad_row(asset_group_row)
+      has_name = any(
+          str(asset_group_row[column]).strip()
+          for column in (
+              _Column.CUSTOMER_NAME,
+              _Column.CAMPAIGN_NAME,
+              _Column.ASSET_GROUP_NAME,
+          )
+      )
       if (
-          asset_group_row[data_references.newAssetGroupsColumnMap.STATUS.value]
-          != data_references.RowStatus.uploaded
-          and len(asset_group_row)
-          > data_references.newAssetGroupsColumnMap.LOGO.value
+          asset_group_row[_Column.STATUS] != data_references.RowStatus.uploaded
+          and has_name
       ):
         campaign_alias = self.compile_campaign_alias(asset_group_row)
         campaign_details = self.sheet_service.get_sheet_row(
@@ -98,13 +129,20 @@ class AssetGroupService:
             data_references.newAssetGroupsColumnMap.ASSET_GROUP_NAME.value
         ]
         if not campaign_details:
-          utils.process_api_response_and_errors(
-              None,
-              "No Campaign details for this Asset Group",
+          self._write_row_error(
+              index, "No Campaign details for this Asset Group"
+          )
+          continue
+
+        try:
+          brand_guidelines_enabled = self._is_brand_guidelines_enabled(
+              campaign_details
+          )
+        except (ValueError, errors.GoogleAdsException) as e:
+          self._write_row_error(
               index,
-              self.sheet_id,
-              data_references.SheetNames.new_asset_groups,
-              self.sheet_service,
+              "Couldn't read the campaign's brand guidelines setting: "
+              + _error_text(e),
           )
           continue
 
@@ -118,19 +156,18 @@ class AssetGroupService:
               asset_group_id,
               asset_group_name,
               campaign_details,
+              brand_guidelines_enabled,
           )
         except ValueError as e:
           # Nothing was sent to Google Ads yet. The row gets the error, and the
           # next rows are still uploaded.
-          utils.process_api_response_and_errors(
-              None,
-              str(e),
-              index,
-              self.sheet_id,
-              data_references.SheetNames.new_asset_groups,
-              self.sheet_service,
-          )
+          self._write_row_error(index, str(e))
           continue
+
+        brand_values_unused = brand_guidelines_enabled and any(
+            str(asset_group_row[column]).strip()
+            for column in (_Column.BUSINESS_NAME, _Column.LOGO)
+        )
 
         response, error_message = self.google_ads_service.bulk_mutate(
             operations,
@@ -145,7 +182,42 @@ class AssetGroupService:
             self.sheet_service,
             campaign_details,
             asset_group_name,
+            success_message=(
+                _BRAND_GUIDELINES_NOTE if brand_values_unused else ""
+            ),
         )
+
+  def _write_row_error(self, index: int, message: str) -> None:
+    """Marks a NewAssetGroups row as ERROR with the given message."""
+    utils.process_api_response_and_errors(
+        None,
+        message,
+        index,
+        self.sheet_id,
+        data_references.SheetNames.new_asset_groups,
+        self.sheet_service,
+    )
+
+  def _is_brand_guidelines_enabled(
+      self, campaign_details: Sequence[str | int]
+  ) -> bool:
+    """Returns the campaign's brand guidelines setting, read once per run.
+
+    Args:
+      campaign_details: The campaign's CampaignList row.
+
+    Returns:
+      True if the campaign has brand guidelines switched on.
+    """
+    key = (
+        str(campaign_details[data_references.CampaignList.customer_id]),
+        str(campaign_details[data_references.CampaignList.campaign_id]),
+    )
+    if key not in self._brand_guidelines_by_campaign:
+      self._brand_guidelines_by_campaign[key] = (
+          self.google_ads_service.is_brand_guidelines_enabled(*key)
+      )
+    return self._brand_guidelines_by_campaign[key]
 
   def generate_mandatory_assets_for_asset_group(
       self,
@@ -153,6 +225,7 @@ class AssetGroupService:
       asset_group_id: str,
       asset_group_name: str,
       campaign_details: Sequence[str | int],
+      brand_guidelines_enabled: bool = False,
   ) -> Sequence[
       ads_api.AssetGroupOperation
       | ads_api.AssetOperation
@@ -167,7 +240,8 @@ class AssetGroupService:
     1. The asset group. It's first because the new asset group's ID is read
        from the first result after the upload.
     2. The new assets: headlines, descriptions, long headline, business name,
-       images and logo.
+       images and logo. On a campaign with brand guidelines, the business name
+       and logo belong to the campaign, so they're left out.
     3. The links between the new assets and the asset group.
 
     The asset and link operations must not alternate. Google Ads checks the
@@ -179,6 +253,8 @@ class AssetGroupService:
       asset_group_id: Temporary ID of the new asset group.
       asset_group_name: Name of the asset group.
       campaign_details: List of campaign data.
+      brand_guidelines_enabled: Whether the campaign has brand guidelines
+        switched on. If True, the business name and logo columns are ignored.
 
     Returns:
       The operations, in the order above.
@@ -204,6 +280,8 @@ class AssetGroupService:
     asset_operations = []
     link_operations = []
     for column, asset_type in _ASSET_COLUMNS:
+      if brand_guidelines_enabled and asset_type in _CAMPAIGN_BRAND_ASSET_TYPES:
+        continue
       asset_operation = self.asset_service.create_asset(
           asset_type, asset_group_row[column], customer_id
       )
