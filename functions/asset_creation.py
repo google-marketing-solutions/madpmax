@@ -20,8 +20,28 @@ import ads_api
 import data_references
 from drive_api import DriveService
 from google.ads.googleads import client
+from google.ads.googleads import errors
 from sheet_api import SheetsService
 import validators
+
+# On a campaign with brand guidelines, these belong to the campaign.
+_CAMPAIGN_BRAND_ASSET_TYPES: frozenset[str] = frozenset(
+    {
+        data_references.AssetTypes.business_name,
+        data_references.AssetTypes.square_logo,
+        data_references.AssetTypes.landscape_logo,
+    }
+)
+_BRAND_GUIDELINES_ERROR: str = (
+    "This campaign uses brand guidelines, so its business name and logos are"
+    " set on the campaign in Google Ads, not on asset groups."
+)
+_ASSET_GROUP_NOT_FOUND_ERROR: str = (
+    "This asset group isn't in the AssetGroupList. Check the account, campaign"
+    " and asset group names, or run Refresh."
+)
+# Columns A to I of an Assets row hold the asset settings.
+_INPUT_COLUMNS: int = data_references.Assets.asset_url + 1
 
 
 class AssetService:
@@ -54,6 +74,7 @@ class AssetService:
     self.drive_service = drive_service
 
     self.asset_temp_id = -10000
+    self._brand_guidelines_by_campaign: dict[tuple[str, str], bool] = {}
 
   def process_asset_data_and_create(
       self,
@@ -76,9 +97,20 @@ class AssetService:
     message_mapping = {}
     status_to_row_mapping = {}
     for feedback_index, asset in enumerate(asset_data):
+      # The Sheets API leaves out the empty cells at the end of a row.
+      asset = list(asset) + [""] * (_INPUT_COLUMNS - len(asset))
+      has_name = any(
+          str(asset[column]).strip()
+          for column in (
+              data_references.Assets.customer_name,
+              data_references.Assets.campaign_name,
+              data_references.Assets.asset_group_name,
+          )
+      )
       if (
           asset[data_references.Assets.status]
           != data_references.RowStatus.uploaded
+          and has_name
       ):
         asset_type = asset[data_references.Assets.type]
         asset_group_details = self.sheet_service.get_sheet_row(
@@ -86,10 +118,28 @@ class AssetService:
             asset_group_data,
             data_references.SheetNames.asset_groups,
         )
+        if not asset_group_details:
+          status_to_row_mapping[feedback_index] = {
+              "status": data_references.RowStatus.error,
+              "message": _ASSET_GROUP_NOT_FOUND_ERROR,
+              "asset_group_asset": "",
+          }
+          continue
         customer_id = asset_group_details[
             data_references.AssetGroupList.customer_id
         ]
         asset_operation = None
+
+        brand_error = self._brand_guidelines_error(
+            asset_type, asset_group_details
+        )
+        if brand_error:
+          status_to_row_mapping[feedback_index] = {
+              "status": data_references.RowStatus.error,
+              "message": brand_error,
+              "asset_group_asset": "",
+          }
+          continue
 
         try:
           asset_operation = self.create_asset(
@@ -130,6 +180,45 @@ class AssetService:
 
     self.upload_assets_to_sheet(
         operations, status_to_row_mapping, message_mapping
+    )
+
+  def _brand_guidelines_error(
+      self, asset_type: str, asset_group_details: Sequence[str | int]
+  ) -> str:
+    """Returns a row error if the asset can't be linked to the asset group.
+
+    On a campaign with brand guidelines, Google Ads only accepts the business
+    name and logos on the campaign. The setting is read once per campaign.
+
+    Args:
+      asset_type: Type of the asset in the row.
+      asset_group_details: The asset group's AssetGroupList row.
+
+    Returns:
+      The error message for the row, or "" if the asset can be linked.
+    """
+    if asset_type not in _CAMPAIGN_BRAND_ASSET_TYPES:
+      return ""
+    key = (
+        str(asset_group_details[data_references.AssetGroupList.customer_id]),
+        str(asset_group_details[data_references.AssetGroupList.camapign_id]),
+    )
+    if key not in self._brand_guidelines_by_campaign:
+      try:
+        self._brand_guidelines_by_campaign[key] = (
+            self._google_ads_service.is_brand_guidelines_enabled(*key)
+        )
+      except ValueError as e:
+        return f"Couldn't read the campaign's brand guidelines setting: {e}"
+      except errors.GoogleAdsException as e:
+        details = "; ".join(error.message for error in e.failure.errors)
+        return (
+            "Couldn't read the campaign's brand guidelines setting: " + details
+        )
+    return (
+        _BRAND_GUIDELINES_ERROR
+        if self._brand_guidelines_by_campaign[key]
+        else ""
     )
 
   def upload_assets_to_sheet(
