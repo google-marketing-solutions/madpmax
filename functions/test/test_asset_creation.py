@@ -15,8 +15,8 @@
 
 import unittest
 from unittest import mock
-from asset_creation import _ASSET_GROUP_NOT_FOUND_ERROR  # pylint: disable=g-importing-member
-from asset_creation import _BRAND_GUIDELINES_ERROR  # pylint: disable=g-importing-member
+from asset_creation import _ASSET_GROUP_NOT_FOUND_ERROR
+from asset_creation import _BRAND_GUIDELINES_ERROR
 from asset_creation import AssetService
 import data_references
 from google.ads.googleads import client
