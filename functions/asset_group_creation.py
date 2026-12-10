@@ -87,6 +87,28 @@ _MAX_TEXT_LENGTH: types.MappingProxyType[str, int] = types.MappingProxyType(
         _AssetType.long_headline: 90,
     }
 )
+# Most assets of these kinds one asset group can have, as (asset types that
+# share the limit, limit, what to call them in a row error). From the Google
+# Ads API: image types share one limit, and so do the two logo types.
+_MAX_ASSET_COUNTS: tuple[tuple[frozenset[str], int, str], ...] = (
+    (
+        frozenset(
+            {
+                _AssetType.marketing_image,
+                _AssetType.square_image,
+                _AssetType.portrait_marketing_image,
+            }
+        ),
+        20,
+        "images in total (marketing, square and portrait)",
+    ),
+    (
+        frozenset({_AssetType.square_logo, _AssetType.landscape_logo}),
+        5,
+        "logos in total (logo, more logos and landscape logos)",
+    ),
+    (frozenset({_AssetType.youtube_video}), 15, "YouTube videos"),
+)
 # Columns A to AT of a NewAssetGroups row hold the asset group settings.
 _INPUT_COLUMNS: int = _Column.CALL_TO_ACTION + 1
 # On a campaign with brand guidelines, these belong to the campaign.
@@ -136,7 +158,8 @@ def _assets_in_columns(
     (asset type, value) pairs, in the order of the columns.
 
   Raises:
-    ValueError: If a text asset has too many characters.
+    ValueError: If a text asset has too many characters, or the row has too
+      many images, logos or videos.
   """
   assets = []
   for column, asset_type in _ASSET_COLUMNS:
@@ -158,7 +181,29 @@ def _assets_in_columns(
         )
       if (asset_type, value) not in assets:
         assets.append((asset_type, value))
+  _check_asset_counts(assets)
   return assets
+
+
+def _check_asset_counts(assets: Sequence[tuple[str, str]]) -> None:
+  """Checks that the assets fit the Google Ads limits for one asset group.
+
+  This runs before any image is downloaded, so a row with too many images
+  fails fast with one clear error.
+
+  Args:
+    assets: (asset type, value) pairs of one row.
+
+  Raises:
+    ValueError: If there are too many images, logos or videos.
+  """
+  for asset_types, max_count, label in _MAX_ASSET_COUNTS:
+    count = sum(asset_type in asset_types for asset_type, _ in assets)
+    if count > max_count:
+      raise ValueError(
+          f"At most {max_count} {label} are allowed in one asset group; this"
+          f" row has {count}"
+      )
 
 
 def _error_text(error: ValueError | errors.GoogleAdsException) -> str:

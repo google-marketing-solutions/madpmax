@@ -28,6 +28,7 @@ Follow these steps for each component:
  2. Optionally, add more assets in the same row, so the asset group is complete from the start:
     * Up to 15 headlines, 5 descriptions and 5 long headlines (Headline 4 to 15, Description 3 to 5, Long Headline 2 to 5).
     * More marketing images, more square images, portrait images, more logos, landscape logos and YouTube videos. Put one link per line in these cells.
+    * Google Ads allows at most 20 images in total (marketing, square and portrait together), 5 logos in total (logo, more logos and landscape logos together) and 15 YouTube videos per asset group.
     * A call to action, like "Learn more" or "Shop now". Leave it blank to let Google Ads choose.
  3. Click "Upload to Google Ads"
 

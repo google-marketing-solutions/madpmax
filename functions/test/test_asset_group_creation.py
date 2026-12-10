@@ -417,6 +417,13 @@ def _make_full_asset_group_row() -> list[str]:
   )
 
 
+def _links(name: str, count: int) -> str:
+  """Returns `count` different image links, one per line."""
+  return "\n".join(
+      f"https://www.example.com/{name}_{n}.png" for n in range(count)
+  )
+
+
 # Link field types for _make_full_asset_group_row, in the order of the links.
 _FULL_ROW_FIELD_TYPES = (
     ["HEADLINE"] * 15
@@ -458,10 +465,13 @@ class AssetGroupOperationsTest(unittest.TestCase):
     )
     self.google_ads_service.is_brand_guidelines_enabled.return_value = False
     self.sheet_service = mock.MagicMock()
-    drive_service = mock.Mock()
-    drive_service.download_asset_content.return_value = b"image bytes"
+    self.drive_service = mock.Mock()
+    self.drive_service.download_asset_content.return_value = b"image bytes"
     asset_service = AssetService(
-        ads_client, self.google_ads_service, self.sheet_service, drive_service
+        ads_client,
+        self.google_ads_service,
+        self.sheet_service,
+        self.drive_service,
     )
     self.asset_group_service = AssetGroupService(
         self.google_ads_service, self.sheet_service, asset_service, ads_client
@@ -683,6 +693,55 @@ class AssetGroupOperationsTest(unittest.TestCase):
         assets[-1].call_to_action_asset.call_to_action.name, "SHOP_NOW"
     )
 
+  def test_too_many_images_gets_one_error_before_any_download(self):
+    row = _make_asset_group_row(
+        MORE_MARKETING_IMAGES=_links("marketing", 20),
+    )
+
+    with self.assertRaisesRegex(
+        ValueError,
+        "^At most 20 images in total \\(marketing, square and portrait\\) are"
+        " allowed in one asset group; this row has 22$",
+    ):
+      self._generate_operations(row)
+    self.drive_service.download_asset_content.assert_not_called()
+
+  def test_twenty_images_in_total_are_allowed(self):
+    row = _make_asset_group_row(
+        MORE_MARKETING_IMAGES=_links("marketing", 10),
+        MORE_SQUARE_MARKETING_IMAGES=_links("square", 6),
+        PORTRAIT_MARKETING_IMAGES=_links("portrait", 2),
+    )
+
+    field_types = _link_field_types(self._generate_operations(row))
+
+    self.assertEqual(
+        sum(field_type.endswith("_IMAGE") for field_type in field_types), 20
+    )
+
+  def test_too_many_logos_gets_an_error(self):
+    row = _make_asset_group_row(
+        MORE_LOGOS=_links("logo", 4),
+        LANDSCAPE_LOGOS=_links("landscape_logo", 1),
+    )
+
+    with self.assertRaisesRegex(
+        ValueError, "^At most 5 logos in total .* this row has 6$"
+    ):
+      self._generate_operations(row)
+
+  def test_too_many_videos_gets_an_error(self):
+    row = _make_asset_group_row(
+        YOUTUBE_VIDEOS="\n".join(
+            f"https://www.youtube.com/watch?v=video{n}" for n in range(16)
+        ),
+    )
+
+    with self.assertRaisesRegex(
+        ValueError, "^At most 15 YouTube videos .* this row has 16$"
+    ):
+      self._generate_operations(row)
+
   def test_unknown_call_to_action_gets_an_error_and_next_rows_go_on(self):
     self.google_ads_service.bulk_mutate.return_value = (None, "Ads API error")
 
@@ -792,6 +851,22 @@ class BrandGuidelinesTest(unittest.TestCase):
             if field_type not in ("BUSINESS_NAME", "LOGO", "LANDSCAPE_LOGO")
         ],
     )
+
+  def test_logo_limit_leaves_out_the_campaign_logos(self):
+    row = _make_asset_group_row(
+        MORE_LOGOS=_links("logo", 4),
+        LANDSCAPE_LOGOS=_links("landscape_logo", 2),
+    )
+
+    operations = self.asset_group_service.generate_assets_for_asset_group(
+        row,
+        -1000,
+        "Test asset group",
+        _CAMPAIGN_DETAILS,
+        brand_guidelines_enabled=True,
+    )
+
+    self.assertNotIn("LOGO", _link_field_types(operations))
 
   def test_uploads_with_a_note_when_only_landscape_logos_are_filled_in(self):
     row = _make_asset_group_row(
