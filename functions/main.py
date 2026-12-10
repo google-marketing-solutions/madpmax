@@ -21,6 +21,7 @@ from data_references import ConfigFile
 import functions_framework
 from google.ads.googleads import client
 import pubsub
+import run_status
 import yaml
 
 _CONFIG_FILE_NAME: Final[str] = "config.yaml"
@@ -59,32 +60,40 @@ def pmax_trigger(cloud_event: CloudEvent) -> None:
   config = retrieve_config(_CONFIG_FILE_NAME)
   pubsub_utils = pubsub.PubSub(config, google_ads_client)
   if cloud_event:
-    logging.info(
-        "------- START %s EXECUTION -------",
-        base64.b64decode(cloud_event.data["message"]["data"]).decode()
+    message = cloud_event.data["message"]
+    message_data = base64.b64decode(message["data"]).decode()
+    logging.info("------- START %s EXECUTION -------", message_data)
+    status = run_status.RunStatus(
+        lambda: pubsub_utils.sheet_service,
+        run_id=message.get("messageId") or message.get("message_id", ""),
+        action=message_data,
+        total_steps=(
+            len(run_status.UPLOAD_STEPS) if message_data == "UPLOAD" else 1
+        ),
     )
-    message_data = base64.b64decode(
-        cloud_event.data["message"]["data"]
-    ).decode()
-    match message_data:
-      case "REFRESH":
-        pubsub_utils.refresh_spreadsheet()
-      case "UPLOAD":
-        pubsub_utils.create_api_operations()
-      case "DELETE":
-        pubsub_utils.delete_api_operations()
-      case "REFRESH_CUSTOMER_LIST":
-        pubsub_utils.refresh_customer_id_list()
-      case "REFRESH_CAMPAIGN_LIST":
-        pubsub_utils.refresh_campaign_list()
-      case "REFRESH_ASSET_GROUP_LIST":
-        pubsub_utils.refresh_asset_group_list()
-      case "REFRESH_ASSETS":
-        pubsub_utils.refresh_assets_list()
-      case "REFRESH_SITELINKS":
-        pubsub_utils.refresh_sitelinks_list()
+    status.start()
+    try:
+      match message_data:
+        case "REFRESH":
+          pubsub_utils.refresh_spreadsheet()
+        case "UPLOAD":
+          pubsub_utils.create_api_operations(status)
+        case "DELETE":
+          pubsub_utils.delete_api_operations()
+        case "REFRESH_CUSTOMER_LIST":
+          pubsub_utils.refresh_customer_id_list()
+        case "REFRESH_CAMPAIGN_LIST":
+          pubsub_utils.refresh_campaign_list()
+        case "REFRESH_ASSET_GROUP_LIST":
+          pubsub_utils.refresh_asset_group_list()
+        case "REFRESH_ASSETS":
+          pubsub_utils.refresh_assets_list()
+        case "REFRESH_SITELINKS":
+          pubsub_utils.refresh_sitelinks_list()
+    except Exception as e:
+      # The Sheet shows the failure; the error still ends the run as before.
+      status.fail(str(e))
+      raise
+    status.finish()
 
-    logging.info(
-        "------- END %s EXECUTION -------",
-        base64.b64decode(cloud_event.data["message"]["data"]).decode()
-    )
+    logging.info("------- END %s EXECUTION -------", message_data)
