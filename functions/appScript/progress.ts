@@ -17,7 +17,7 @@
 /**
  * @fileoverview Shows the progress of an Upload or Refresh in a small window.
  * The Cloud Function writes the status of each run to the hidden RunStatus
- * tab, and the window reads it every few seconds.
+ * tab, and the window (progress_window.html) reads it every few seconds.
  */
 
 /** Name of the hidden tab that holds the status of the latest run. */
@@ -37,7 +37,7 @@ function showProgress(runId, title) {
   if (!runId) {
     return;
   }
-  const template = HtmlService.createTemplateFromFile('progress');
+  const template = HtmlService.createTemplateFromFile('progress_window');
   template.runId = runId;
   const page = template.evaluate().setWidth(380).setHeight(160);
   SpreadsheetApp.getUi().showModelessDialog(page, `${title} progress`);
