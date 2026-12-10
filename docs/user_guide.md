@@ -23,9 +23,15 @@ Follow these steps for each component:
 **New Asset Groups (NewAssetGroup tab)**:
  1. Select the account and campaign.
   Note: Pay attention to the minimum requirements for new asset groups (check column B).
-  Note: If the campaign uses brand guidelines, its business name and logo are set on the campaign in Google Ads. Mad PMax then leaves out the Business Name and Logo columns, and you can leave them blank even if column B says they're missing.
+  Note: If the campaign uses brand guidelines, its business name and logos are set on the campaign in Google Ads. Mad PMax then leaves out the Business Name, Logo, More Logos and Landscape Logos columns, and you can leave them blank even if column B says they're missing.
  1. Enter the asset group details.
- 2. Click "Upload to Google Ads"
+ 2. Optionally, add more assets in the same row, so the asset group is complete from the start:
+    * Up to 15 headlines, 5 descriptions and 5 long headlines (Headline 4 to 15, Description 3 to 5, Long Headline 2 to 5).
+    * More marketing images, more square images, portrait images, more logos, landscape logos and YouTube videos. Put one link per line in these cells.
+    * A call to action, like "Learn more" or "Shop now". Leave it blank to let Google Ads choose.
+ 3. Click "Upload to Google Ads"
+
+  The asset group and all its assets are created together, or not at all. If something in the row is wrong, nothing is created and the error is shown in the last column of the row.
 
 **Assets (Assets tab)**:
  1. Select the account, campaign, and asset group.

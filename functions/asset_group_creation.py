@@ -14,6 +14,8 @@
 """Provides functionality to create asset groups."""
 
 from collections.abc import Sequence
+import re
+import types
 import ads_api
 from asset_creation import AssetService
 import data_references
@@ -26,27 +28,82 @@ import validators
 _Column = data_references.newAssetGroupsColumnMap
 _AssetType = data_references.AssetTypes
 
-# The asset columns of a NewAssetGroups row, with the asset type of each.
+# The asset columns of a NewAssetGroups row, in Sheet order, with the asset
+# type of each.
 _ASSET_COLUMNS: tuple[tuple[_Column, str], ...] = (
-    (_Column.HEADLINE1, _AssetType.headline),
-    (_Column.HEADLINE2, _AssetType.headline),
-    (_Column.HEADLINE3, _AssetType.headline),
-    (_Column.DESCRIPTION1, _AssetType.description),
-    (_Column.DESCRIPTION2, _AssetType.description),
+    *((_Column[f"HEADLINE{n}"], _AssetType.headline) for n in range(1, 16)),
+    *(
+        (_Column[f"DESCRIPTION{n}"], _AssetType.description)
+        for n in range(1, 6)
+    ),
     (_Column.LONG_HEADLINE, _AssetType.long_headline),
+    *(
+        (_Column[f"LONG_HEADLINE{n}"], _AssetType.long_headline)
+        for n in range(2, 6)
+    ),
     (_Column.BUSINESS_NAME, _AssetType.business_name),
     (_Column.MARKETING_IMAGE, _AssetType.marketing_image),
+    (_Column.MORE_MARKETING_IMAGES, _AssetType.marketing_image),
     (_Column.SQUARE_MARKETING_IMAGE, _AssetType.square_image),
+    (_Column.MORE_SQUARE_MARKETING_IMAGES, _AssetType.square_image),
+    (_Column.PORTRAIT_MARKETING_IMAGES, _AssetType.portrait_marketing_image),
     (_Column.LOGO, _AssetType.square_logo),
+    (_Column.MORE_LOGOS, _AssetType.square_logo),
+    (_Column.LANDSCAPE_LOGOS, _AssetType.landscape_logo),
+    (_Column.YOUTUBE_VIDEOS, _AssetType.youtube_video),
 )
-# Columns A to T of a NewAssetGroups row hold the asset group settings.
-_INPUT_COLUMNS: int = _Column.LOGO + 1
+# The asset columns that must be filled in. The others are optional.
+_REQUIRED_COLUMNS: frozenset[_Column] = frozenset(
+    {
+        _Column.HEADLINE1,
+        _Column.HEADLINE2,
+        _Column.HEADLINE3,
+        _Column.DESCRIPTION1,
+        _Column.DESCRIPTION2,
+        _Column.LONG_HEADLINE,
+        _Column.BUSINESS_NAME,
+        _Column.MARKETING_IMAGE,
+        _Column.SQUARE_MARKETING_IMAGE,
+        _Column.LOGO,
+    }
+)
+# The asset columns that can hold several links, one per line.
+_LINK_LIST_COLUMNS: frozenset[_Column] = frozenset(
+    {
+        _Column.MORE_MARKETING_IMAGES,
+        _Column.MORE_SQUARE_MARKETING_IMAGES,
+        _Column.PORTRAIT_MARKETING_IMAGES,
+        _Column.MORE_LOGOS,
+        _Column.LANDSCAPE_LOGOS,
+        _Column.YOUTUBE_VIDEOS,
+    }
+)
+# Most characters a text asset can have in Performance Max. Google Ads counts
+# some characters, like Chinese or Japanese ones, as two, so it checks again.
+_MAX_TEXT_LENGTH: types.MappingProxyType[str, int] = types.MappingProxyType(
+    {
+        _AssetType.headline: 30,
+        _AssetType.description: 90,
+        _AssetType.long_headline: 90,
+    }
+)
+# Columns A to AT of a NewAssetGroups row hold the asset group settings.
+_INPUT_COLUMNS: int = _Column.CALL_TO_ACTION + 1
 # On a campaign with brand guidelines, these belong to the campaign.
 _CAMPAIGN_BRAND_ASSET_TYPES: frozenset[str] = frozenset(
-    {_AssetType.business_name, _AssetType.square_logo}
+    {
+        _AssetType.business_name,
+        _AssetType.square_logo,
+        _AssetType.landscape_logo,
+    }
+)
+_CAMPAIGN_BRAND_COLUMNS: tuple[_Column, ...] = tuple(
+    column
+    for column, asset_type in _ASSET_COLUMNS
+    if asset_type in _CAMPAIGN_BRAND_ASSET_TYPES
 )
 _BRAND_GUIDELINES_NOTE: str = (
-    "Business name and logo come from the campaign's brand guidelines; the"
+    "Business name and logos come from the campaign's brand guidelines; the"
     " values in this row weren't used."
 )
 
@@ -54,6 +111,54 @@ _BRAND_GUIDELINES_NOTE: str = (
 def _pad_row(row: Sequence[str | int]) -> list[str | int]:
   """Adds the blank cells that the Sheets API leaves out at the end of a row."""
   return list(row) + [""] * (_INPUT_COLUMNS - len(row))
+
+
+def _column_label(column: _Column) -> str:
+  """Returns the name of a column for row errors, like "Headline 4"."""
+  return re.sub(r"(\d+)$", r" \1", column.name.replace("_", " ").capitalize())
+
+
+def _assets_in_columns(
+    row: Sequence[str | int], leave_out_brand_assets: bool
+) -> list[tuple[str, str]]:
+  """Returns the assets in the asset columns of a NewAssetGroups row.
+
+  Blank optional cells are skipped. A cell with one link per line gives one
+  asset per link. A value that's repeated for the same asset type is used once.
+  A blank required cell is kept, so that creating its asset gives a clear error.
+
+  Args:
+    row: The NewAssetGroups row, padded to all input columns.
+    leave_out_brand_assets: Whether to leave out the business name and logos,
+      because they belong to the campaign's brand guidelines.
+
+  Returns:
+    (asset type, value) pairs, in the order of the columns.
+
+  Raises:
+    ValueError: If a text asset has too many characters.
+  """
+  assets = []
+  for column, asset_type in _ASSET_COLUMNS:
+    if leave_out_brand_assets and asset_type in _CAMPAIGN_BRAND_ASSET_TYPES:
+      continue
+    cell = str(row[column]).strip()
+    if column in _LINK_LIST_COLUMNS:
+      values = [line.strip() for line in cell.splitlines() if line.strip()]
+    elif cell or column in _REQUIRED_COLUMNS:
+      values = [cell]
+    else:
+      values = []
+    for value in values:
+      max_length = _MAX_TEXT_LENGTH.get(asset_type)
+      if max_length and len(value) > max_length:
+        raise ValueError(
+            f"{_column_label(column)} '{value}' has more than {max_length}"
+            " characters"
+        )
+      if (asset_type, value) not in assets:
+        assets.append((asset_type, value))
+  return assets
 
 
 def _error_text(error: ValueError | errors.GoogleAdsException) -> str:
@@ -151,7 +256,7 @@ class AssetGroupService:
         self.asset_group_temp_id -= 1
 
         try:
-          operations = self.generate_mandatory_assets_for_asset_group(
+          operations = self.generate_assets_for_asset_group(
               asset_group_row,
               asset_group_id,
               asset_group_name,
@@ -166,7 +271,7 @@ class AssetGroupService:
 
         brand_values_unused = brand_guidelines_enabled and any(
             str(asset_group_row[column]).strip()
-            for column in (_Column.BUSINESS_NAME, _Column.LOGO)
+            for column in _CAMPAIGN_BRAND_COLUMNS
         )
 
         response, error_message = self.google_ads_service.bulk_mutate(
@@ -219,7 +324,59 @@ class AssetGroupService:
       )
     return self._brand_guidelines_by_campaign[key]
 
-  def generate_mandatory_assets_for_asset_group(
+  def _call_to_action_type(self, value: str) -> str:
+    """Returns the call to action type for a cell value, like "LEARN_MORE".
+
+    Args:
+      value: The Call to action cell, like "Learn more" or "LEARN_MORE".
+
+    Returns:
+      The CallToActionType name that Google Ads expects.
+
+    Raises:
+      ValueError: If the value isn't a call to action that Google Ads knows.
+    """
+    call_to_action_type = value.strip().upper().replace(" ", "_")
+    known_types = self._google_ads_client.enums.CallToActionTypeEnum.__members__
+    if call_to_action_type not in known_types or call_to_action_type in (
+        "UNSPECIFIED",
+        "UNKNOWN",
+    ):
+      raise ValueError(
+          f"Call to action '{value}' isn't one that Google Ads knows, like"
+          " 'Learn more' or 'Shop now'. Leave it blank to let Google Ads"
+          " choose."
+      )
+    return call_to_action_type
+
+  def _assets_in_row(
+      self, row: Sequence[str | int], leave_out_brand_assets: bool
+  ) -> list[tuple[str, str]]:
+    """Returns all assets of a NewAssetGroups row, including the call to action.
+
+    Args:
+      row: The NewAssetGroups row, padded to all input columns.
+      leave_out_brand_assets: Whether to leave out the business name and
+        logos, because they belong to the campaign's brand guidelines.
+
+    Returns:
+      (asset type, value) pairs, in the order of the columns.
+
+    Raises:
+      ValueError: If a value in the row isn't valid.
+    """
+    assets = _assets_in_columns(row, leave_out_brand_assets)
+    call_to_action = str(row[_Column.CALL_TO_ACTION]).strip()
+    if call_to_action:
+      assets.append(
+          (
+              _AssetType.call_to_action,
+              self._call_to_action_type(call_to_action),
+          )
+      )
+    return assets
+
+  def generate_assets_for_asset_group(
       self,
       asset_group_row: Sequence[str | int],
       asset_group_id: str,
@@ -239,9 +396,10 @@ class AssetGroupService:
 
     1. The asset group. It's first because the new asset group's ID is read
        from the first result after the upload.
-    2. The new assets: headlines, descriptions, long headline, business name,
-       images and logo. On a campaign with brand guidelines, the business name
-       and logo belong to the campaign, so they're left out.
+    2. The new assets: headlines, descriptions, long headlines, business name,
+       images, logos, videos and call to action. On a campaign with brand
+       guidelines, the business name and logos belong to the campaign, so
+       they're left out.
     3. The links between the new assets and the asset group.
 
     The asset and link operations must not alternate. Google Ads checks the
@@ -262,6 +420,7 @@ class AssetGroupService:
     Raises:
       ValueError: If a value in the row is missing or not valid.
     """
+    asset_group_row = _pad_row(asset_group_row)
     campaign_id = campaign_details[data_references.CampaignList.campaign_id]
     customer_id = campaign_details[data_references.CampaignList.customer_id]
 
@@ -277,13 +436,13 @@ class AssetGroupService:
         customer_id,
     )
 
+    assets = self._assets_in_row(asset_group_row, brand_guidelines_enabled)
+
     asset_operations = []
     link_operations = []
-    for column, asset_type in _ASSET_COLUMNS:
-      if brand_guidelines_enabled and asset_type in _CAMPAIGN_BRAND_ASSET_TYPES:
-        continue
+    for asset_type, value in assets:
       asset_operation = self.asset_service.create_asset(
-          asset_type, asset_group_row[column], customer_id
+          asset_type, value, customer_id
       )
       asset_operations.append(asset_operation)
       link_operations.append(
