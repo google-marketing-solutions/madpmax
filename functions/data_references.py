@@ -100,7 +100,7 @@ class SheetRanges:
   campaigns: str = "A6:D"
   new_campaigns: str = "A6:L"
   asset_groups: str = "A6:F"
-  new_asset_groups: str = "A6:T"
+  new_asset_groups: str = "A6:AU"
   sitelinks: str = "A6:J"
   assets: str = "A6:L"
 
@@ -355,6 +355,7 @@ class Sitelinks:
   error_message: int = 8
   sitelink_resource: int = 9
 
+
 class newAssetGroupsColumnMap(enum.IntEnum):
   """Column map for new Asset Group Column Map sheet.
 
@@ -374,18 +375,31 @@ class newAssetGroupsColumnMap(enum.IntEnum):
     mobile_url: Column reference for the mobile URL for the asset group creation.
     path1: Column reference for the first path.
     path2: Column reference for the second path.
-    headline1: Column reference for the headline 1.
-    headline2: Column reference for the headline 2.
-    headline3: Column reference for the headline 3.
-    description1: Column reference for the description 1.
-    description2: Column reference for the description 2.
-    long_headline: Column reference for the long headline.
+    headline1 to headline15: Column references for the headlines. Headlines 1
+      to 3 are required.
+    description1 to description5: Column references for the descriptions.
+      Descriptions 1 and 2 are required.
+    long_headline to long_headline5: Column references for the long
+      headlines. The first one is required.
     business_name: Column reference for the business name.
     marketing_image: Column reference for the marketing image.
+    more_marketing_images: Column reference for more marketing images, one
+      link per line.
     square_marketing_image: Column reference for the square marketing image.
+    more_square_marketing_images: Column reference for more square marketing
+      images, one link per line.
+    portrait_marketing_images: Column reference for the portrait marketing
+      images, one link per line.
     logo: Column reference for the logo.
+    more_logos: Column reference for more logos, one link per line.
+    landscape_logos: Column reference for the landscape logos, one link per
+      line.
+    youtube_videos: Column reference for the YouTube videos, one link per
+      line.
+    call_to_action: Column reference for the call to action.
     message: Column reference for the message.
   """
+
   STATUS = 0
   ASSET_CHECK = 1
   CUSTOMER_NAME = 2
@@ -399,11 +413,37 @@ class newAssetGroupsColumnMap(enum.IntEnum):
   HEADLINE1 = 10
   HEADLINE2 = 11
   HEADLINE3 = 12
-  DESCRIPTION1 = 13
-  DESCRIPTION2 = 14
-  LONG_HEADLINE = 15
-  BUSINESS_NAME = 16
-  MARKETING_IMAGE = 17
-  SQUARE_MARKETING_IMAGE = 18
-  LOGO = 19
-  MESSAGE = 20
+  HEADLINE4 = 13
+  HEADLINE5 = 14
+  HEADLINE6 = 15
+  HEADLINE7 = 16
+  HEADLINE8 = 17
+  HEADLINE9 = 18
+  HEADLINE10 = 19
+  HEADLINE11 = 20
+  HEADLINE12 = 21
+  HEADLINE13 = 22
+  HEADLINE14 = 23
+  HEADLINE15 = 24
+  DESCRIPTION1 = 25
+  DESCRIPTION2 = 26
+  DESCRIPTION3 = 27
+  DESCRIPTION4 = 28
+  DESCRIPTION5 = 29
+  LONG_HEADLINE = 30
+  LONG_HEADLINE2 = 31
+  LONG_HEADLINE3 = 32
+  LONG_HEADLINE4 = 33
+  LONG_HEADLINE5 = 34
+  BUSINESS_NAME = 35
+  MARKETING_IMAGE = 36
+  MORE_MARKETING_IMAGES = 37
+  SQUARE_MARKETING_IMAGE = 38
+  MORE_SQUARE_MARKETING_IMAGES = 39
+  PORTRAIT_MARKETING_IMAGES = 40
+  LOGO = 41
+  MORE_LOGOS = 42
+  LANDSCAPE_LOGOS = 43
+  YOUTUBE_VIDEOS = 44
+  CALL_TO_ACTION = 45
+  MESSAGE = 46
