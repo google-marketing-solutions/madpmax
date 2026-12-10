@@ -16,12 +16,14 @@
 
 /**
  * The event handler triggered when opening the spreadsheet.
- * Triggers the generation of a custom UI menu, which can be used to
+ * Fills in the Asset Check column of NewAssetGroups and triggers the
+ * generation of a custom UI menu, which can be used to
  * trigger further functionalities in the solution, through PubSub Triggers.
  * @param {Event} e The onOpen event.
  */
 function onOpen(e) {
   updateUploadedValuesIntoProperty();
+  checkMinimumAssets(SpreadsheetApp.getActiveSpreadsheet());
   const ui = SpreadsheetApp.getUi();
 
   ui.createMenu('pMax Execute')
@@ -55,6 +57,7 @@ function pubsubRefreshAllRequest() {
   };
   pubsub(PROJECT_ID, PUBSUB_TOPIC, attr, 'REFRESH');
   updateUploadedValuesIntoProperty();
+  checkMinimumAssets(SpreadsheetApp.getActiveSpreadsheet());
 }
 
 /**
@@ -69,6 +72,7 @@ function pubsubRefreshCustomersRequest() {
   };
   pubsub(PROJECT_ID, PUBSUB_TOPIC, attr, 'REFRESH_CUSTOMER_LIST');
   updateUploadedValuesIntoProperty();
+  checkMinimumAssets(SpreadsheetApp.getActiveSpreadsheet());
 }
 
 /**
@@ -83,6 +87,7 @@ function pubsubRefreshCampaignsRequest() {
   };
   pubsub(PROJECT_ID, PUBSUB_TOPIC, attr, 'REFRESH_CAMPAIGN_LIST');
   updateUploadedValuesIntoProperty();
+  checkMinimumAssets(SpreadsheetApp.getActiveSpreadsheet());
 }
 
 /**
@@ -97,6 +102,7 @@ function pubsubRefreshAssetGroupsRequest() {
   };
   pubsub(PROJECT_ID, PUBSUB_TOPIC, attr, 'REFRESH_ASSET_GROUP_LIST');
   updateUploadedValuesIntoProperty();
+  checkMinimumAssets(SpreadsheetApp.getActiveSpreadsheet());
 }
 
 /**
@@ -111,6 +117,7 @@ function pubsubRefreshAssetsRequest() {
   };
   pubsub(PROJECT_ID, PUBSUB_TOPIC, attr, 'REFRESH_ASSETS');
   updateUploadedValuesIntoProperty();
+  checkMinimumAssets(SpreadsheetApp.getActiveSpreadsheet());
 }
 
 /**
@@ -125,6 +132,7 @@ function pubsubRefreshSitelinksRequest() {
   };
   pubsub(PROJECT_ID, PUBSUB_TOPIC, attr, 'REFRESH_SITELINKS');
   updateUploadedValuesIntoProperty();
+  checkMinimumAssets(SpreadsheetApp.getActiveSpreadsheet());
 }
 
 /**
