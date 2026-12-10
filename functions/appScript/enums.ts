@@ -46,9 +46,9 @@ const REQUIRED_ASSETS = {
  * Column mapping for the NewAssetGroups sheet.
  *
  * Only the columns that the Apps Script reads are listed. Headlines 4 to 15,
- * descriptions 3 to 5, long headlines 2 to 5, more images and logos, videos
- * and call to action are optional and sit between these columns. The error
- * message is the last column (AU).
+ * descriptions 3 to 5, long headlines 2 to 5 and call to action are optional
+ * and sit between these columns. The cells for more images, logos and videos
+ * can hold one link per line. The error message is the last column (AU).
  * @enum {number}
  */
 const NEW_ASSET_GROUPS = {
@@ -70,8 +70,26 @@ const NEW_ASSET_GROUPS = {
   LONG_HEADLINE: 30,
   BUSINESS_NAME: 35,
   MARKETING_IMAGE: 36,
+  MORE_MARKETING_IMAGES: 37,
   SQUARE_IMAGE: 38,
-  LOGO: 41
+  MORE_SQUARE_IMAGES: 39,
+  PORTRAIT_IMAGES: 40,
+  LOGO: 41,
+  MORE_LOGOS: 42,
+  LANDSCAPE_LOGOS: 43,
+  YOUTUBE_VIDEOS: 44
+};
+
+/**
+ * Most assets of a kind that one asset group can have in Google Ads. Images
+ * (marketing, square and portrait) share one limit, and so do logos (square
+ * and landscape).
+ * @enum {number}
+ */
+const MAX_ASSETS = {
+  IMAGES: 20,
+  LOGOS: 5,
+  YOUTUBE_VIDEOS: 15
 };
 
 /**

@@ -76,7 +76,7 @@ function addNewCampaignUserEditsIntoProperty(
     const customer = getCellValueFromRowData(
       sheet,
       row,
-      NEW_CAMPAIGNS.CUSTOMER_NAME,
+      NEW_CAMPAIGNS.ACCOUNT_NAME,
     );
     const campaign = getCellValueFromRowData(
       sheet,
@@ -86,7 +86,7 @@ function addNewCampaignUserEditsIntoProperty(
 
     if (numberOfColumnsChanged > 1 || numberOfRowsChanged > 1) {
       updateUploadedValuesIntoProperty();
-    } else if (column === NEW_CAMPAIGNS.CUSTOMER_NAME + 1) {
+    } else if (column === NEW_CAMPAIGNS.ACCOUNT_NAME + 1) {
       if (campaign !== '') {
         delete userEditedPropertyValuesObject[oldValue][campaign];
         userEditedPropertyValuesObject[value] = {
@@ -134,7 +134,7 @@ function addNewAssetGroupsUserEditsIntoProperty(
     const customer = getCellValueFromRowData(
       sheet,
       row,
-      NEW_ASSET_GROUPS.CUSTOMER_NAME,
+      NEW_ASSET_GROUPS.ACCOUNT_NAME,
     );
     const campaign = getCellValueFromRowData(
       sheet,
@@ -195,7 +195,7 @@ function addNewAssetGroupsUserEditsIntoProperty(
         );
       }
     } else if (
-      column === NEW_ASSET_GROUPS.CUSTOMER_NAME + 1 &&
+      column === NEW_ASSET_GROUPS.ACCOUNT_NAME + 1 &&
       oldValue &&
       getCellValueFromRowData(
         sheet,
@@ -287,7 +287,7 @@ function updateUploadedValuesIntoProperty() {
   });
 
   newCampaignValues.forEach((row) => {
-    const customer = row[NEW_CAMPAIGNS.CUSTOMER_NAME];
+    const customer = row[NEW_CAMPAIGNS.ACCOUNT_NAME];
     const campaign = row[NEW_CAMPAIGNS.CAMPAIGN_NAME];
     campaignAssetGroupStructure[customer] =
       campaignAssetGroupStructure[customer] || {};
@@ -307,7 +307,7 @@ function updateUploadedValuesIntoProperty() {
   });
 
   newAssetGroupValues.forEach((row) => {
-    const customer = row[NEW_ASSET_GROUPS.CUSTOMER_NAME];
+    const customer = row[NEW_ASSET_GROUPS.ACCOUNT_NAME];
     const campaign = row[NEW_ASSET_GROUPS.CAMPAIGN_NAME];
     const assetGroup = row[NEW_ASSET_GROUPS.ASSET_GROUP_NAME];
     try {

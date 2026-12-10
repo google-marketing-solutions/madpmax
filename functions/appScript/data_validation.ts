@@ -35,7 +35,10 @@ function assetGroupDataValidation(
       .getValue();
     const userEditedCampaignsValues = getProperty();
 
-    const dropdownArray = Object.keys(userEditedCampaignsValues[accountCell]);
+    // A blank or unknown account gets an empty list instead of an error.
+    const dropdownArray = Object.keys(
+      userEditedCampaignsValues[accountCell] || {},
+    );
     const rule = SpreadsheetApp.newDataValidation()
       .requireValueInList(dropdownArray, true)
       .build();
@@ -43,7 +46,7 @@ function assetGroupDataValidation(
     dropDownRange.setDataValidation(rule);
 
     if (numRows > 1) {
-      assetGroupDataValidation(spreadSheet, sheetName, row + 1, numRows - 1);
+      assetGroupDataValidation(spreadSheet, column, row + 1, numRows - 1);
     }
   }
 }

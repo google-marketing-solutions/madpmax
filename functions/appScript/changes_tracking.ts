@@ -33,7 +33,7 @@ function onEdit(e) {
   const editedValue = e.value;
   const oldValue = e.oldValue;
   const numberOfColumnsChanged = e.range.getNumColumns();
-  const numberOfRowsChanged = e.range.getNumColumns();
+  const numberOfRowsChanged = e.range.getNumRows();
 
   // More scenarios will be added with following CLs.
   switch (sheetName) {
@@ -200,6 +200,7 @@ function checkMinimumAssets(spreadSheet) {
         result[id],
         ASSET_TYPES.LOGO,
       );
+      result[id] = maxAssetStatus(newValues[id], result[id]);
 
       if (!result[id].status) {
         result[id].message =
@@ -299,6 +300,75 @@ function assetStatus(
   if (assetCount < assetRequirement || !validURL) {
     assetStatus.status = false;
     assetStatus.message = assetStatus.message + errorMssg;
+  }
+  return assetStatus;
+}
+
+/**
+ * Counts the different links in cells that can hold one link per line.
+ * @param {!Array<string>} cells The cell values.
+ * @returns {number} The number of different, non-blank links.
+ */
+function countLinks(cells) {
+  const links = new Set();
+  for (const cell of cells) {
+    for (const line of (cell == null ? '' : String(cell)).split('\n')) {
+      if (line.trim() !== '') {
+        links.add(line.trim());
+      }
+    }
+  }
+  return links.size;
+}
+
+/**
+ * Checks that a row has no more images, logos or videos than Google Ads
+ * allows in one asset group.
+ *
+ * Links are counted per asset type, like the upload does, so the same link in
+ * the marketing and the square image columns counts twice.
+ * @param {!Array<string>} rowValues The NewAssetGroups row.
+ * @param {{status: boolean, message: string}} assetStatus The asset status
+ *    object.
+ * @returns {{status: boolean, message: string}} The asset status object, with
+ *    an error message for each limit the row goes over.
+ */
+function maxAssetStatus(rowValues, assetStatus) {
+  const counts = [
+    {
+      name: 'images',
+      max: MAX_ASSETS.IMAGES,
+      count:
+        countLinks([
+          rowValues[NEW_ASSET_GROUPS.MARKETING_IMAGE],
+          rowValues[NEW_ASSET_GROUPS.MORE_MARKETING_IMAGES],
+        ]) +
+        countLinks([
+          rowValues[NEW_ASSET_GROUPS.SQUARE_IMAGE],
+          rowValues[NEW_ASSET_GROUPS.MORE_SQUARE_IMAGES],
+        ]) +
+        countLinks([rowValues[NEW_ASSET_GROUPS.PORTRAIT_IMAGES]]),
+    },
+    {
+      name: 'logos',
+      max: MAX_ASSETS.LOGOS,
+      count:
+        countLinks([
+          rowValues[NEW_ASSET_GROUPS.LOGO],
+          rowValues[NEW_ASSET_GROUPS.MORE_LOGOS],
+        ]) + countLinks([rowValues[NEW_ASSET_GROUPS.LANDSCAPE_LOGOS]]),
+    },
+    {
+      name: 'YouTube videos',
+      max: MAX_ASSETS.YOUTUBE_VIDEOS,
+      count: countLinks([rowValues[NEW_ASSET_GROUPS.YOUTUBE_VIDEOS]]),
+    },
+  ];
+  for (const {name, max, count} of counts) {
+    if (count > max) {
+      assetStatus.status = false;
+      assetStatus.message += `\n\tToo many ${name} (${count}, max ${max})`;
+    }
   }
   return assetStatus;
 }
