@@ -44,6 +44,11 @@ const REQUIRED_ASSETS = {
 
 /**
  * Column mapping for the NewAssetGroups sheet.
+ *
+ * Only the columns that the Apps Script reads are listed. Headlines 4 to 15,
+ * descriptions 3 to 5, long headlines 2 to 5, more images and logos, videos
+ * and call to action are optional and sit between these columns. The error
+ * message is the last column (AU).
  * @enum {number}
  */
 const NEW_ASSET_GROUPS = {
@@ -60,13 +65,13 @@ const NEW_ASSET_GROUPS = {
   HEADLINE1: 10,
   HEADLINE2: 11,
   HEADLINE3: 12,
-  DESCRIPTION1: 13,
-  DESCRIPTION2: 14,
-  LONG_HEADLINE: 15,
-  BUSINESS_NAME: 16,
-  MARKETING_IMAGE: 17,
-  SQUARE_IMAGE: 18,
-  LOGO: 19
+  DESCRIPTION1: 25,
+  DESCRIPTION2: 26,
+  LONG_HEADLINE: 30,
+  BUSINESS_NAME: 35,
+  MARKETING_IMAGE: 36,
+  SQUARE_IMAGE: 38,
+  LOGO: 41
 };
 
 /**
