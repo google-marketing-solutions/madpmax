@@ -55,9 +55,10 @@ function pubsubRefreshAllRequest() {
     id: 'madmax',
     value: 'run_all',
   };
-  pubsub(PROJECT_ID, PUBSUB_TOPIC, attr, 'REFRESH');
+  const runId = pubsub(PROJECT_ID, PUBSUB_TOPIC, attr, 'REFRESH');
   updateUploadedValuesIntoProperty();
   checkMinimumAssets(SpreadsheetApp.getActiveSpreadsheet());
+  showProgress(runId, 'Refresh');
 }
 
 /**
@@ -70,9 +71,10 @@ function pubsubRefreshCustomersRequest() {
     id: 'madmax',
     value: 'run_all',
   };
-  pubsub(PROJECT_ID, PUBSUB_TOPIC, attr, 'REFRESH_CUSTOMER_LIST');
+  const runId = pubsub(PROJECT_ID, PUBSUB_TOPIC, attr, 'REFRESH_CUSTOMER_LIST');
   updateUploadedValuesIntoProperty();
   checkMinimumAssets(SpreadsheetApp.getActiveSpreadsheet());
+  showProgress(runId, 'Refresh');
 }
 
 /**
@@ -85,9 +87,10 @@ function pubsubRefreshCampaignsRequest() {
     id: 'madmax',
     value: 'run_all',
   };
-  pubsub(PROJECT_ID, PUBSUB_TOPIC, attr, 'REFRESH_CAMPAIGN_LIST');
+  const runId = pubsub(PROJECT_ID, PUBSUB_TOPIC, attr, 'REFRESH_CAMPAIGN_LIST');
   updateUploadedValuesIntoProperty();
   checkMinimumAssets(SpreadsheetApp.getActiveSpreadsheet());
+  showProgress(runId, 'Refresh');
 }
 
 /**
@@ -100,9 +103,10 @@ function pubsubRefreshAssetGroupsRequest() {
     id: 'madmax',
     value: 'run_all',
   };
-  pubsub(PROJECT_ID, PUBSUB_TOPIC, attr, 'REFRESH_ASSET_GROUP_LIST');
+  const runId = pubsub(PROJECT_ID, PUBSUB_TOPIC, attr, 'REFRESH_ASSET_GROUP_LIST');
   updateUploadedValuesIntoProperty();
   checkMinimumAssets(SpreadsheetApp.getActiveSpreadsheet());
+  showProgress(runId, 'Refresh');
 }
 
 /**
@@ -115,9 +119,10 @@ function pubsubRefreshAssetsRequest() {
     id: 'madmax',
     value: 'run_all',
   };
-  pubsub(PROJECT_ID, PUBSUB_TOPIC, attr, 'REFRESH_ASSETS');
+  const runId = pubsub(PROJECT_ID, PUBSUB_TOPIC, attr, 'REFRESH_ASSETS');
   updateUploadedValuesIntoProperty();
   checkMinimumAssets(SpreadsheetApp.getActiveSpreadsheet());
+  showProgress(runId, 'Refresh');
 }
 
 /**
@@ -130,9 +135,10 @@ function pubsubRefreshSitelinksRequest() {
     id: 'madmax',
     value: 'run_all',
   };
-  pubsub(PROJECT_ID, PUBSUB_TOPIC, attr, 'REFRESH_SITELINKS');
+  const runId = pubsub(PROJECT_ID, PUBSUB_TOPIC, attr, 'REFRESH_SITELINKS');
   updateUploadedValuesIntoProperty();
   checkMinimumAssets(SpreadsheetApp.getActiveSpreadsheet());
+  showProgress(runId, 'Refresh');
 }
 
 /**
@@ -145,7 +151,8 @@ function pubsubUploadRequest() {
     id: 'madmax',
     value: 'run_all',
   };
-  pubsub(PROJECT_ID, PUBSUB_TOPIC, attr, 'UPLOAD');
+  const runId = pubsub(PROJECT_ID, PUBSUB_TOPIC, attr, 'UPLOAD');
+  showProgress(runId, 'Upload');
 }
 
 /**
