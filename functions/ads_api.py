@@ -341,53 +341,51 @@ class AdService:
       response.
     """
     # In the list of results, operations from the ad_group_operation list
-    # that failed will be represented as empty messages. This loop detects
-    # such empty messages and ignores them, while printing information about
-    # successful operations.
+    # that failed are represented as empty messages, so the operation index
+    # comes from the position in the list, not from the fields that are set.
     results = {}
     suffix = "_result"
-    i = 0
     row_status_key = "status"
     row_message_key = "message"
     row_asset_group_asset_key = "asset_group_asset"
 
-    for result in response.mutate_operation_responses:
+    for i, result in enumerate(response.mutate_operation_responses):
+      # Check if the index also appears in the list of errors from the
+      # Bulk Mutate response.
+      if i in error_obj:
+        results.update(
+            self._map_error_object_to_corresponding_row(
+                operations, mutate_type, row_mapping, i, error_obj
+            )
+        )
+        continue
+
       for field_descriptor, value in result._pb.ListFields():
         if field_descriptor.name.endswith(suffix):
           name = field_descriptor.name[: -len(suffix)]
         else:
           name = field_descriptor.name
 
-        # Check if the index also appears in the list of errors from the
-        # Bulk Mutate response.
-        if i in error_obj:
-          results.update(
-              self._map_error_object_to_corresponding_row(
-                  operations, mutate_type, row_mapping, i, error_obj
-              )
-          )
-        else:
-          logging.info("Created a(n) %s with %s.", {name}, {str(value).strip()})
+        logging.info("Created a(n) %s with %s.", {name}, {str(value).strip()})
 
+        operations_create = operations[
+            i
+        ].asset_group_asset_operation.create.asset
+        if mutate_type == "SITELINKS":
           operations_create = operations[
               i
-          ].asset_group_asset_operation.create.asset
-          if mutate_type == "SITELINKS":
-            operations_create = operations[
-                i
-            ].campaign_asset_operation.create.asset
+          ].campaign_asset_operation.create.asset
 
-          if operations_create and operations_create in row_mapping:
-            sheet_row = row_mapping[operations_create]
+        if operations_create and operations_create in row_mapping:
+          sheet_row = row_mapping[operations_create]
 
-            if sheet_row not in results:
-              results[sheet_row] = {}
-            results[sheet_row][
-                row_status_key
-            ] = data_references.RowStatus.uploaded
-            results[sheet_row][row_message_key] = ""
-            results[sheet_row][row_asset_group_asset_key] = value.resource_name
-        i += 1
+          if sheet_row not in results:
+            results[sheet_row] = {}
+          results[sheet_row][
+              row_status_key
+          ] = data_references.RowStatus.uploaded
+          results[sheet_row][row_message_key] = ""
+          results[sheet_row][row_asset_group_asset_key] = value.resource_name
 
     return results
 
@@ -435,7 +433,8 @@ class AdService:
         self._log_operational_errors(op)
         break
 
-    if not sheet_row:
+    # The first data row of the tab is row 0, so check for None, not falsy.
+    if sheet_row is None:
       raise ValueError(
           "Couldn't find correlated asset to the error from the API"
       )
