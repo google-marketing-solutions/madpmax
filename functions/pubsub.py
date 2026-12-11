@@ -24,6 +24,7 @@ import campaign_creation
 import data_references
 import drive_api
 from google.ads.googleads import client
+import run_status
 import sheet_api
 import sitelink_creation
 
@@ -154,12 +155,24 @@ class PubSub:
           asset_data
       )
 
-  def create_api_operations(self) -> None:
+  def create_api_operations(
+      self, status: run_status.RunStatus | None = None
+  ) -> None:
     """Reads the campaigns and asset groups from the input sheet, creates assets.
 
     For the assets provided. Removes the provided placeholder assets, and
     writes the results back to the spreadsheet.
+
+    Args:
+      status: Where to report each step of the upload, if anywhere.
     """
+    steps = iter(run_status.UPLOAD_STEPS)
+
+    def next_step() -> None:
+      if status:
+        status.step(next(steps))
+
+    next_step()
     logging.info("Processing NewCampaigns data")
     new_campaign_data = self.sheet_service.get_sheet_values(
         data_references.SheetNames.new_campaigns
@@ -197,11 +210,13 @@ class PubSub:
         + data_references.SheetRanges.campaigns
     )
 
+    next_step()
     if new_campaign_data:
       logging.info("Creating new Campaigns")
       self.campaign_service.process_campaign_input_sheet(new_campaign_data)
       self.refresh_campaign_list()
 
+    next_step()
     if new_asset_group_data and campaign_data:
       logging.info("Creating new Asset Groups")
       self.asset_group_service.process_asset_group_data_and_create(
@@ -209,12 +224,14 @@ class PubSub:
       )
       self.refresh_asset_group_list()
 
+    next_step()
     if asset_data and asset_group_data:
       logging.info("Creating Assets")
       self.asset_service.process_asset_data_and_create(
           asset_data, asset_group_data
       )
 
+    next_step()
     if sitelink_data and campaign_data:
       logging.info("Creating new Sitelinks")
       self.sitelink_service.process_sitelink_input_sheet(sitelink_data)

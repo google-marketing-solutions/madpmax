@@ -105,6 +105,23 @@ class SheetsService:
     )
     request.execute()
 
+  def set_values(
+      self, cell_range: str, values: Sequence[Sequence[str | int]]
+  ) -> None:
+    """Writes values to a range as plain text, never as formulas.
+
+    Args:
+      cell_range: String representation of the range. For example,
+        "sheet_name!A1:C2".
+      values: The rows to write.
+    """
+    self._sheets_service.values().update(
+        spreadsheetId=self.spread_sheet_id,
+        range=cell_range,
+        valueInputOption="RAW",
+        body={"values": values},
+    ).execute()
+
   def get_sheet_row(
       self,
       key: str,
@@ -1120,6 +1137,9 @@ class SheetsService:
           )
         row_item_id = str(row.asset_group.id)
         sheet_range = sheet_name + "!A:F"
+      else:
+        # Only the customer, campaign and asset group lists are written here.
+        continue
 
       if row_item_id not in existing_values_set:
         sheet_output.append([])

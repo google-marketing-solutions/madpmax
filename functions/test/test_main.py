@@ -228,6 +228,10 @@ class TestMain(unittest.TestCase):
     )
     patcher.start()
     self.addCleanup(patcher.stop)
+    # The run status writes to the Sheet. Replace it so the tests stay offline.
+    status_patcher = patch.object(main.run_status, 'RunStatus', autospec=True)
+    self.mock_run_status = status_patcher.start()
+    self.addCleanup(status_patcher.stop)
 
   def testConfig_retrieval_successful_with_correct_file(self):
     file_dict = {
@@ -326,6 +330,56 @@ class TestMain(unittest.TestCase):
     main.pmax_trigger(mock_cloud_event)
 
     mock_create_api_operations.assert_called()
+
+  @patch('pubsub.PubSub.create_api_operations')
+  def test_pmax_trigger_reports_upload_steps_and_done(
+      self, mock_create_api_operations
+  ):
+    mock_cloud_event = type(
+        'mock_CloudEvent',
+        (object,),
+        {
+            'data': {
+                'message': {
+                    'data': base64.b64encode(b'UPLOAD'),
+                    'messageId': 'message-1',
+                }
+            }
+        },
+    )
+
+    main.pmax_trigger(mock_cloud_event)
+
+    _, kwargs = self.mock_run_status.call_args
+    self.assertEqual(
+        (kwargs['run_id'], kwargs['action'], kwargs['total_steps']),
+        ('message-1', 'UPLOAD', 5),
+    )
+    status = self.mock_run_status.return_value
+    mock_create_api_operations.assert_called_once_with(status)
+    status.start.assert_called_once()
+    status.finish.assert_called_once()
+    status.fail.assert_not_called()
+
+  @patch('pubsub.PubSub.refresh_spreadsheet')
+  def test_pmax_trigger_reports_a_failure_and_still_raises(
+      self, mock_refresh_spreadsheet
+  ):
+    mock_refresh_spreadsheet.side_effect = ValueError('Sheet not found')
+    mock_cloud_event = type(
+        'mock_CloudEvent',
+        (object,),
+        {'data': {'message': {'data': base64.b64encode(b'REFRESH')}}},
+    )
+
+    with self.assertRaisesRegex(ValueError, 'Sheet not found'):
+      main.pmax_trigger(mock_cloud_event)
+
+    _, kwargs = self.mock_run_status.call_args
+    self.assertEqual((kwargs['run_id'], kwargs['total_steps']), ('', 1))
+    status = self.mock_run_status.return_value
+    status.fail.assert_called_once_with('Sheet not found')
+    status.finish.assert_not_called()
 
   @patch('pubsub.PubSub.refresh_spreadsheet')
   @patch('pubsub.PubSub.create_api_operations')

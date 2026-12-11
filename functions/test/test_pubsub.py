@@ -234,6 +234,26 @@ class TestPubSubCall(unittest.TestCase):
     mock_process_sitelink_input_sheet.assert_not_called()
     mock_process_asset_data_and_create.assert_not_called()
 
+  @patch("sheet_api.SheetsService.get_sheet_values")
+  def test_create_api_operations_reports_every_upload_step(
+      self, mock_get_sheet_values
+  ):
+    mock_get_sheet_values.return_value = None
+    status = Mock()
+
+    self.pubsub.create_api_operations(status)
+
+    self.assertEqual(
+        status.step.call_args_list,
+        [
+            call("Reading the tabs"),
+            call("Creating campaigns"),
+            call("Creating asset groups"),
+            call("Adding assets"),
+            call("Adding sitelinks"),
+        ],
+    )
+
   @patch("asset_deletion.AssetDeletionService.asset_deletion")
   @patch("sheet_api.SheetsService.get_sheet_values")
   def test_delete_api_operations_calls_asset_deletion_service(
