@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<!--
+ Copyright 2026 Google LLC
+
+ Licensed under the Apache License, Version 2.0 (the "License");
+ you may not use this file except in compliance with the License.
+ You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+ Unless required by applicable law or agreed to in writing, software
+ distributed under the License is distributed on an "AS IS" BASIS,
+ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ See the License for the specific language governing permissions and
+ limitations under the License.
+
+ Progress window for an Upload or Refresh. It reads the status of the run
+ every few seconds and closes itself a few seconds after the run is done.
+-->
+<html>
+  <head>
+    <base target="_top">
+    <style>
+      body { font-family: Arial, sans-serif; font-size: 13px; margin: 12px; }
+      #bar { background: #e0e0e0; border-radius: 4px; height: 8px; margin: 12px 0; }
+      #fill { background: #1a73e8; border-radius: 4px; height: 8px; width: 0; transition: width 0.5s; }
+      #hint { color: #5f6368; font-size: 12px; }
+      .failed #fill { background: #d93025; }
+      .done #fill { background: #188038; }
+    </style>
+  </head>
+  <body data-run-id="<?= runId ?>">
+    <div id="text">Waiting for the run to start…</div>
+    <div id="bar"><div id="fill"></div></div>
+    <div id="hint">You can keep working in the Sheet.</div>
+    <script>
+      const RUN_ID = document.body.dataset.runId;
+      const POLL_MS = 5000;
+      // The Cloud Function stops after 9 minutes, so 10 minutes without news
+      // means the run has most likely timed out.
+      const TIMEOUT_MS = 10 * 60 * 1000;
+      const CLOSE_AFTER_DONE_MS = 8000;
+      const openedAt = Date.now();
+      let seenThisRun = false;
+      let timer = null;
+
+      function show(text, hint, percent, className) {
+        document.getElementById('text').textContent = text;
+        document.getElementById('hint').textContent = hint;
+        if (percent !== null) {
+          document.getElementById('fill').style.width = `${percent}%`;
+        }
+        document.body.className = className || '';
+      }
+
+      function stop() {
+        clearInterval(timer);
+      }
+
+      function render(status) {
+        if (!status || status.runId !== RUN_ID) {
+          if (seenThisRun) {
+            stop();
+            show(
+              'Another run started, so this window stopped following this one.',
+              'Its progress is in the window of the run that started it.',
+              null,
+            );
+          } else if (Date.now() - openedAt > TIMEOUT_MS) {
+            stop();
+            show(
+              'The run didn\'t start.',
+              'Check the Cloud Function logs, then try again.',
+              null,
+              'failed',
+            );
+          }
+          return;
+        }
+        seenThisRun = true;
+        const percent = Math.round((100 * status.step) / status.totalSteps);
+        if (status.state === 'DONE') {
+          stop();
+          show('Done.', 'This window closes in a few seconds.', 100, 'done');
+          google.script.run.refreshAfterRun();
+          setTimeout(() => google.script.host.close(), CLOSE_AFTER_DONE_MS);
+        } else if (status.state === 'FAILED') {
+          stop();
+          show(
+            `Failed: ${status.message}`,
+            'Rows not marked UPLOADED are retried on the next Upload.',
+            percent,
+            'failed',
+          );
+        } else if (Date.now() - Date.parse(status.updated) > TIMEOUT_MS) {
+          stop();
+          show(
+            'Probably timed out.',
+            'Rows not marked UPLOADED are retried on the next Upload.',
+            percent,
+            'failed',
+          );
+        } else {
+          show(
+            status.step === 0
+              ? 'Starting…'
+              : `Step ${status.step} of ${status.totalSteps}: ${status.stepName}`,
+            'You can keep working in the Sheet.',
+            percent,
+          );
+        }
+      }
+
+      function poll() {
+        google.script.run
+          .withSuccessHandler(render)
+          .withFailureHandler((error) =>
+            show(`Couldn't read the progress: ${error.message}`, '', null),
+          )
+          .getRunStatus();
+      }
+
+      timer = setInterval(poll, POLL_MS);
+      poll();
+    </script>
+  </body>
+</html>

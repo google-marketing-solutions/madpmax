@@ -20,8 +20,10 @@
  * @param {string} topic The topic ID.
  * @param {{id: string, value: string}} attr Object containing of the attributes of the message.
  * @param {string} data The data of the message.
- * @return {UrlFetchApp.HTTPResponse | undefined} The UrlFetchApp.HTTPResponse result object. If the
- *     service does not have access, the function returns undefined.
+ * @return {?string} The ID of the published message, or null if it couldn't
+ *     be published. If publishing fails, the user sees an alert with the
+ *     reason. If the service does not have access, the sidebar asks the user
+ *     to authorize it.
  */
 function pubsub(project, topic, attr, data) {
   const service = getService();
@@ -36,7 +38,7 @@ function pubsub(project, topic, attr, data) {
     const page = template.evaluate();
     SpreadsheetApp.getUi().showSidebar(page);
 
-    return;
+    return null;
   }
 
   const url =
@@ -61,5 +63,14 @@ function pubsub(project, topic, attr, data) {
     },
   });
 
-  return response;
+  const responseCode = response.getResponseCode();
+  if (responseCode !== 200) {
+    SpreadsheetApp.getUi().alert(
+      `Couldn't start: HTTP ${responseCode}\n\n` +
+        response.getContentText().slice(0, 500),
+    );
+    return null;
+  }
+  const messageIds = JSON.parse(response.getContentText()).messageIds || [];
+  return messageIds[0] || null;
 }
