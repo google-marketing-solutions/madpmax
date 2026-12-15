@@ -17,6 +17,31 @@ import unittest
 from unittest import mock
 
 import ads_api
+from google.ads.googleads import errors
+from google.ads.googleads.v26.errors.types import campaign_error
+from google.ads.googleads.v26.errors.types import database_error
+from google.ads.googleads.v26.errors.types import errors as error_types
+from google.ads.googleads.v26.errors.types import internal_error
+from google.ads.googleads.v26.errors.types import quota_error
+import grpc
+
+_CONCURRENT_MODIFICATION = error_types.ErrorCode(
+    database_error=database_error.DatabaseErrorEnum.DatabaseError.CONCURRENT_MODIFICATION
+)
+_DUPLICATE_CAMPAIGN_NAME = error_types.ErrorCode(
+    campaign_error=campaign_error.CampaignErrorEnum.CampaignError.DUPLICATE_CAMPAIGN_NAME
+)
+
+
+def _rejection(*codes: error_types.ErrorCode) -> errors.GoogleAdsException:
+  """Returns the exception for a request that Google Ads rejected."""
+  failure = error_types.GoogleAdsFailure(
+      errors=[
+          error_types.GoogleAdsError(error_code=code, message=f"Error {i}")
+          for i, code in enumerate(codes)
+      ]
+  )
+  return errors.GoogleAdsException(None, None, failure, "request-1")
 
 
 class BrandGuidelinesLookupTest(unittest.TestCase):
@@ -57,6 +82,110 @@ class BrandGuidelinesLookupTest(unittest.TestCase):
 
     with self.assertRaisesRegex(ValueError, "wasn't found in Google Ads"):
       self.ad_service.is_brand_guidelines_enabled("123", "456")
+
+
+@mock.patch.object(ads_api.time, "sleep", autospec=True)
+class BulkMutateRetryTest(unittest.TestCase):
+
+  def setUp(self):
+    super().setUp()
+    self.ads_client = mock.Mock()
+    self.mutate = self.ads_client.get_service.return_value.mutate
+    self.ad_service = ads_api.AdService(self.ads_client)
+
+  def test_sends_the_request_again_after_a_temporary_rejection(self, sleep):
+    temporary_codes = (
+        _CONCURRENT_MODIFICATION,
+        error_types.ErrorCode(
+            internal_error=internal_error.InternalErrorEnum.InternalError.INTERNAL_ERROR
+        ),
+        error_types.ErrorCode(
+            internal_error=internal_error.InternalErrorEnum.InternalError.TRANSIENT_ERROR
+        ),
+        error_types.ErrorCode(
+            quota_error=quota_error.QuotaErrorEnum.QuotaError.RESOURCE_TEMPORARILY_EXHAUSTED
+        ),
+    )
+    for code in temporary_codes:
+      with self.subTest(code=code):
+        self.mutate.reset_mock()
+        sleep.reset_mock()
+        response = mock.Mock()
+        self.mutate.side_effect = [_rejection(code), response]
+
+        result = self.ad_service.bulk_mutate([], "123", True)
+
+        self.assertEqual(result, (response, None))
+        self.assertEqual(self.mutate.call_count, 2)
+        sleep.assert_called_once()
+
+  def test_does_not_send_the_request_again_after_a_lasting_rejection(
+      self, sleep
+  ):
+    lasting_rejections = {
+        "lasting error": _rejection(_DUPLICATE_CAMPAIGN_NAME),
+        "temporary and lasting errors": _rejection(
+            _CONCURRENT_MODIFICATION, _DUPLICATE_CAMPAIGN_NAME
+        ),
+        "deadline exceeded": _rejection(
+            error_types.ErrorCode(
+                internal_error=internal_error.InternalErrorEnum.InternalError.DEADLINE_EXCEEDED
+            )
+        ),
+        "daily quota": _rejection(
+            error_types.ErrorCode(
+                quota_error=quota_error.QuotaErrorEnum.QuotaError.RESOURCE_EXHAUSTED
+            )
+        ),
+        "no error details": _rejection(),
+    }
+    for name, rejection in lasting_rejections.items():
+      with self.subTest(name):
+        self.mutate.reset_mock()
+        self.mutate.side_effect = [rejection, mock.Mock()]
+
+        response, error_message = self.ad_service.bulk_mutate([], "123")
+
+        self.assertIsNone(response)
+        self.assertIn('Request with ID "request-1" failed', error_message)
+        self.mutate.assert_called_once()
+    sleep.assert_not_called()
+
+  def test_gives_up_after_three_attempts(self, sleep):
+    self.mutate.side_effect = [
+        _rejection(_CONCURRENT_MODIFICATION) for _ in range(3)
+    ]
+
+    response, error_message = self.ad_service.bulk_mutate([], "123")
+
+    self.assertIsNone(response)
+    self.assertIn('Error message: "Error 0".', error_message)
+    self.assertEqual(self.mutate.call_count, 3)
+    first_wait, second_wait = (call.args[0] for call in sleep.call_args_list)
+    self.assertTrue(1 <= first_wait <= 1.5, first_wait)
+    self.assertTrue(2 <= second_wait <= 2.5, second_wait)
+
+  def test_does_not_send_the_request_again_after_a_timeout(self, sleep):
+    self.mutate.side_effect = grpc.RpcError("Deadline Exceeded")
+
+    with self.assertRaises(grpc.RpcError):
+      self.ad_service.bulk_mutate([], "123")
+
+    self.mutate.assert_called_once()
+    sleep.assert_not_called()
+
+  def test_sends_the_same_request_on_every_attempt(self, sleep):
+    del sleep  # Unused.
+    self.mutate.side_effect = [_rejection(_CONCURRENT_MODIFICATION), None]
+
+    self.ad_service.bulk_mutate(["operation"], "123", True)
+
+    first_request, second_request = (
+        call.kwargs["request"] for call in self.mutate.call_args_list
+    )
+    self.assertIs(first_request, second_request)
+    self.assertEqual(first_request.mutate_operations, ["operation"])
+    self.assertIs(first_request.partial_failure, True)
 
 
 if __name__ == "__main__":

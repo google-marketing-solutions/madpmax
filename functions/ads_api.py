@@ -13,9 +13,11 @@
 # limitations under the License.
 """Provides functionality to interact with Google Ads platform."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+import random
 import re
-from typing import TypeAlias
+import time
+from typing import TypeAlias, TypeVar
 from absl import logging
 import data_references
 from google.ads.googleads import client
@@ -31,6 +33,81 @@ AssetToAssetGroupOperation: TypeAlias = Mapping[
     str, str | Mapping[str, str | int]
 ]
 AssetGroupOperation = Mapping[str, str]
+
+_T = TypeVar("_T")
+
+# Google Ads error codes, as (error type, code) pairs, that reject a request for
+# a short-lived reason. Google Ads saves nothing from a rejected request, so the
+# same request can be sent again.
+_TEMPORARY_ERROR_CODES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("database_error", "CONCURRENT_MODIFICATION"),
+        ("internal_error", "INTERNAL_ERROR"),
+        ("internal_error", "TRANSIENT_ERROR"),
+        ("quota_error", "RESOURCE_TEMPORARILY_EXHAUSTED"),
+    }
+)
+_MAX_ATTEMPTS: int = 3
+_FIRST_RETRY_DELAY_SECONDS: float = 1.0
+_MAX_RETRY_JITTER_SECONDS: float = 0.5
+
+
+def _error_code(error) -> tuple[str, str]:
+  """Returns the (error type, code) pair of a Google Ads error."""
+  code = error.error_code
+  error_type = type(code).pb(code).WhichOneof("error_code")
+  if not error_type:
+    return "", ""
+  return error_type, getattr(code, error_type).name
+
+
+def _is_temporary_failure(ex: errors.GoogleAdsException) -> bool:
+  """Returns whether every error of a rejected request is temporary."""
+  failure_errors = list(ex.failure.errors)
+  return bool(failure_errors) and all(
+      _error_code(error) in _TEMPORARY_ERROR_CODES for error in failure_errors
+  )
+
+
+def _call_with_retry(request: Callable[[], _T]) -> _T:
+  """Sends a Google Ads request and retries it after a temporary rejection.
+
+  Only a request that Google Ads rejected as a whole, with temporary error codes
+  only, is sent again, up to _MAX_ATTEMPTS times in total with a growing wait.
+  Timeouts and connection errors aren't Google Ads rejections, so they are never
+  retried: the change may already be saved, and sending it again could create
+  it twice.
+
+  Args:
+    request: Sends the request and returns the response.
+
+  Returns:
+    The response of the first attempt that isn't rejected.
+
+  Raises:
+    errors.GoogleAdsException: The request was rejected for a lasting reason, or
+      on every attempt.
+  """
+  attempt = 1
+  while True:
+    try:
+      return request()
+    except errors.GoogleAdsException as ex:
+      if attempt >= _MAX_ATTEMPTS or not _is_temporary_failure(ex):
+        raise
+      delay = _FIRST_RETRY_DELAY_SECONDS * 2 ** (attempt - 1) + random.uniform(
+          0, _MAX_RETRY_JITTER_SECONDS
+      )
+      logging.warning(
+          'Request with ID "%s" was rejected for a temporary reason. Sending'
+          " it again in %.1f s (attempt %d of %d).",
+          ex.request_id,
+          delay,
+          attempt + 1,
+          _MAX_ATTEMPTS,
+      )
+      time.sleep(delay)
+      attempt += 1
 
 
 class AdService:
@@ -111,6 +188,10 @@ class AdService:
   ) -> tuple[ApiResponse, str]:
     """Process Bulk Mutate operation via Google Ads API.
 
+    A request that Google Ads rejects as a whole for a temporary reason is sent
+    again (see _call_with_retry). Row errors in a partial failure response are
+    returned as they are.
+
     Args:
       mutate_operations: Array of mutate operations.
       customer_id: Customer id.
@@ -129,7 +210,9 @@ class AdService:
     request.partial_failure = partial_failure
 
     try:
-      response = googleads_service.mutate(request=request)
+      response = _call_with_retry(
+          lambda: googleads_service.mutate(request=request)
+      )
     except errors.GoogleAdsException as ex:
       error_message = (
           f'Request with ID "{ex.request_id}" failed and includes the'
