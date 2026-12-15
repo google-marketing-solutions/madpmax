@@ -278,7 +278,7 @@ class TestAssetService(unittest.TestCase):
     with self.assertRaisesRegex(
         ValueError, f"Couldn't update Assets \n Attention! Error!"
     ):
-      self.asset_service.upload_assets_to_sheet(operations, {}, ["Test"])
+      self.asset_service.upload_assets_to_sheet(operations, {}, {})
 
 
 class BrandGuidelinesAssetsTest(unittest.TestCase):

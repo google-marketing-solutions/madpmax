@@ -47,7 +47,7 @@ _TEMPORARY_ERROR_CODES: frozenset[tuple[str, str]] = frozenset(
         ("quota_error", "RESOURCE_TEMPORARILY_EXHAUSTED"),
     }
 )
-_MAX_ATTEMPTS: int = 3
+MAX_ATTEMPTS: int = 3
 _FIRST_RETRY_DELAY_SECONDS: float = 1.0
 _MAX_RETRY_JITTER_SECONDS: float = 0.5
 
@@ -69,11 +69,18 @@ def _is_temporary_failure(ex: errors.GoogleAdsException) -> bool:
   )
 
 
+def retry_delay(attempt: int) -> float:
+  """Returns how many seconds to wait before sending attempt + 1."""
+  return _FIRST_RETRY_DELAY_SECONDS * 2 ** (attempt - 1) + random.uniform(
+      0, _MAX_RETRY_JITTER_SECONDS
+  )
+
+
 def _call_with_retry(request: Callable[[], _T]) -> _T:
   """Sends a Google Ads request and retries it after a temporary rejection.
 
   Only a request that Google Ads rejected as a whole, with temporary error codes
-  only, is sent again, up to _MAX_ATTEMPTS times in total with a growing wait.
+  only, is sent again, up to MAX_ATTEMPTS times in total with a growing wait.
   Timeouts and connection errors aren't Google Ads rejections, so they are never
   retried: the change may already be saved, and sending it again could create
   it twice.
@@ -93,18 +100,16 @@ def _call_with_retry(request: Callable[[], _T]) -> _T:
     try:
       return request()
     except errors.GoogleAdsException as ex:
-      if attempt >= _MAX_ATTEMPTS or not _is_temporary_failure(ex):
+      if attempt >= MAX_ATTEMPTS or not _is_temporary_failure(ex):
         raise
-      delay = _FIRST_RETRY_DELAY_SECONDS * 2 ** (attempt - 1) + random.uniform(
-          0, _MAX_RETRY_JITTER_SECONDS
-      )
+      delay = retry_delay(attempt)
       logging.warning(
           'Request with ID "%s" was rejected for a temporary reason. Sending'
           " it again in %.1f s (attempt %d of %d).",
           ex.request_id,
           delay,
           attempt + 1,
-          _MAX_ATTEMPTS,
+          MAX_ATTEMPTS,
       )
       time.sleep(delay)
       attempt += 1
@@ -227,6 +232,30 @@ class AdService:
       logging.error(error_message)
 
     return response, error_message
+
+  def failed_operations(self, response: ApiResponse) -> dict[int, bool]:
+    """Returns the operations that failed in a partial failure response.
+
+    Args:
+      response: Response of a request sent with partial failure on.
+
+    Returns:
+      A mapping from the index of each failed operation to whether all of its
+      errors are temporary, so it can be sent again.
+    """
+    failed = {}
+    if not self.is_partial_failure_error_present(response):
+      return failed
+    failure_type = type(self._google_ads_client.get_type("GoogleAdsFailure"))
+    for error_detail in response.partial_failure_error.details:
+      for error in failure_type.deserialize(error_detail.value).errors:
+        if not error.location.field_path_elements:
+          continue
+        index = error.location.field_path_elements[0].index
+        failed[index] = failed.get(index, True) and (
+            _error_code(error) in _TEMPORARY_ERROR_CODES
+        )
+    return failed
 
   def is_partial_failure_error_present(self, response: ApiResponse) -> bool:
     """Checks whether a response message has a partial failure error.
@@ -432,6 +461,9 @@ class AdService:
         sheet_row = row_mapping[op.asset_operation.create.resource_name]
         self._log_operational_errors(op)
         break
+    else:
+      # A link sent again on its own points to an asset that already exists.
+      sheet_row = row_mapping.get(error_asset_resource)
 
     # The first data row of the tab is row 0, so check for None, not falsy.
     if sheet_row is None:
