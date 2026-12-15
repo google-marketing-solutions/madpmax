@@ -20,7 +20,7 @@ import uuid
 from absl import logging
 import ads_api
 import data_references
-from drive_api import DriveService
+import drive_api
 from google.ads.googleads import client
 from google.ads.googleads import errors
 from sheet_api import SheetsService
@@ -61,7 +61,7 @@ class AssetService:
       google_ads_client: client.GoogleAdsClient,
       google_ads_service: ads_api.AdService,
       sheet_service: SheetsService,
-      drive_service: DriveService,
+      drive_service: drive_api.DriveService,
   ) -> None:
     """Constructs the AssetService instance.
 
@@ -419,7 +419,10 @@ class AssetService:
           data_references.AssetTypes.square_logo,
           data_references.AssetTypes.landscape_logo,
       ]:
-        if not validators.url(asset_value) or not asset_value:
+        # Cloud Storage links (gs://...) are checked in their https form.
+        if not asset_value or not validators.url(
+            drive_api.web_url(asset_value)
+        ):
           raise ValueError(f"Asset URL {asset_value} is not a valid URL")
         mutate_operation = self.create_image_asset(
             asset_value,
@@ -500,7 +503,7 @@ class AssetService:
     asset.name = name
     asset.type = self._google_ads_client.enums.AssetTypeEnum.IMAGE
     asset.resource_name = resource_name
-    asset.image_asset.full_size.url = image_url
+    asset.image_asset.full_size.url = drive_api.web_url(image_url)
     asset.image_asset.data = image_content
     return asset_operation
 

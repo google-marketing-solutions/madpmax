@@ -15,7 +15,10 @@
 
 from collections.abc import Mapping
 import io
+import urllib.parse
 from absl import logging
+import google.auth
+from google.auth.transport import requests as auth_requests
 from googleapiclient import discovery
 from googleapiclient import errors
 from googleapiclient import http
@@ -24,6 +27,55 @@ import httpx
 
 # The format of Drive URL
 _DRIVE_URL = "drive.google.com"
+# Hosts of Cloud Storage links, as in https://<host>/<bucket>/<object>.
+_CLOUD_STORAGE_HOSTS = ("storage.googleapis.com", "storage.cloud.google.com")
+_CLOUD_STORAGE_SCOPE = "https://www.googleapis.com/auth/devstorage.read_only"
+_CLOUD_STORAGE_TIMEOUT_SECONDS = 60
+# The service account the Cloud Function runs as (terraform/iam.tf).
+_SERVICE_ACCOUNT_NAME = "mad-pmax-runner"
+
+
+def parse_cloud_storage_url(url: str) -> tuple[str, str] | None:
+  """Returns the bucket and file name of a Cloud Storage link.
+
+  Accepts gs://bucket/path, https://storage.googleapis.com/bucket/path and
+  https://storage.cloud.google.com/bucket/path.
+
+  Args:
+    url: Link from the Sheet.
+
+  Returns:
+    (bucket, file name), or None if the link isn't a Cloud Storage link.
+
+  Raises:
+    ValueError: The link is a Cloud Storage link without a file name.
+  """
+  url = url.strip()
+  if url.startswith("gs://"):
+    path = url[len("gs://") :]
+  else:
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https" or parts.netloc not in _CLOUD_STORAGE_HOSTS:
+      return None
+    path = urllib.parse.unquote(parts.path.lstrip("/"))
+  bucket, _, file_name = path.partition("/")
+  if not bucket or not file_name:
+    raise ValueError(
+        f"The Cloud Storage link {url} needs a bucket and a file name, like"
+        " gs://bucket/image.png."
+    )
+  return bucket, file_name
+
+
+def web_url(url: str) -> str:
+  """Returns an https link for a Cloud Storage link, or the link unchanged."""
+  location = parse_cloud_storage_url(url)
+  if not location:
+    return url
+  bucket, file_name = location
+  return (
+      f"https://storage.googleapis.com/{bucket}/{urllib.parse.quote(file_name)}"
+  )
 
 
 class DriveService:
@@ -36,16 +88,23 @@ class DriveService:
       credential: Drive APIs credentials.
     """
     self._drive_service = discovery.build("drive", "v3", credentials=credential)
+    self._storage_session = None
 
   def download_asset_content(self, url: str) -> bytes:
-    """Downloads an asset based on url, from drive or the web.
+    """Downloads an asset based on url, from Drive, Cloud Storage or the web.
 
     Args:
       url: Url to fetch the asset from.
 
     Returns:
       Asset data array.
+
+    Raises:
+      ValueError: A Cloud Storage file couldn't be downloaded.
     """
+    cloud_storage_location = parse_cloud_storage_url(url)
+    if cloud_storage_location:
+      return self._download_cloud_storage_asset(*cloud_storage_location)
     if _DRIVE_URL in url:
       file_id = self.extract_file_id(url)
       return self._download_drive_asset(file_id)
@@ -56,6 +115,46 @@ class DriveService:
   def extract_file_id(self, image_url: str) -> str:
     url_parameters = image_url.split("/")
     return url_parameters[url_parameters.index("d") + 1]
+
+  def _download_cloud_storage_asset(self, bucket: str, file_name: str) -> bytes:
+    """Downloads a Cloud Storage file as the Cloud Function's service account.
+
+    Args:
+      bucket: Cloud Storage bucket name.
+      file_name: Name of the file in the bucket.
+
+    Returns:
+      The file content.
+
+    Raises:
+      ValueError: The service account can't read the file, or it doesn't
+        exist.
+    """
+    if self._storage_session is None:
+      credentials, _ = google.auth.default(scopes=[_CLOUD_STORAGE_SCOPE])
+      self._storage_session = auth_requests.AuthorizedSession(credentials)
+    link = f"gs://{bucket}/{file_name}"
+    response = self._storage_session.get(
+        "https://storage.googleapis.com/storage/v1/b/"
+        f"{urllib.parse.quote(bucket, safe='')}/o/"
+        f"{urllib.parse.quote(file_name, safe='')}",
+        params={"alt": "media"},
+        timeout=_CLOUD_STORAGE_TIMEOUT_SECONDS,
+    )
+    if response.status_code in (401, 403):
+      raise ValueError(
+          f"No access to {link}. Give the Mad PMax service account"
+          f" ({_SERVICE_ACCOUNT_NAME}) the Storage Object Viewer role on the"
+          " bucket."
+      )
+    if response.status_code == 404:
+      raise ValueError(f"{link} wasn't found. Check the bucket and file name.")
+    if response.status_code != 200:
+      raise ValueError(
+          f"Couldn't download {link} from Cloud Storage (HTTP"
+          f" {response.status_code})."
+      )
+    return response.content
 
   def _download_drive_asset(self, file_id: str) -> bytes:
     try:

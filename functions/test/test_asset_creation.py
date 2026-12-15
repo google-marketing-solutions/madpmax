@@ -133,6 +133,34 @@ class TestAssetService(unittest.TestCase):
         result.asset_operation.create.image_asset.data, "Test Content"
     )
 
+  def test_create_asset_accepts_cloud_storage_links(self):
+    links = {
+        "gs://creatives/logos/logo 1.png": (
+            "https://storage.googleapis.com/creatives/logos/logo%201.png"
+        ),
+        "https://storage.cloud.google.com/creatives/logo.png": (
+            "https://storage.googleapis.com/creatives/logo.png"
+        ),
+    }
+    for link, web_link in links.items():
+      with self.subTest(link=link):
+        self.drive_service.download_asset_content.reset_mock()
+
+        result = self.asset_service.create_asset(
+            data_references.AssetTypes.square_logo, link, "customer10"
+        )
+
+        self.drive_service.download_asset_content.assert_called_once_with(link)
+        self.assertEqual(
+            result.asset_operation.create.image_asset.full_size.url, web_link
+        )
+
+  def test_create_asset_rejects_a_cloud_storage_link_without_a_file(self):
+    with self.assertRaisesRegex(ValueError, "needs a bucket and a file name"):
+      self.asset_service.create_asset(
+          data_references.AssetTypes.square_logo, "gs://creatives", "customer10"
+      )
+
   def test_create_text_asset_returns_correct_object(self):
     result = self.asset_service.create_text_asset(
         "Random text to test", "customer10"

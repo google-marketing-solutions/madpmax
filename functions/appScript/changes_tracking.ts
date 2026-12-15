@@ -379,6 +379,10 @@ function maxAssetStatus(rowValues, assetStatus) {
  * @returns {boolean} True is the string contains a url otherwise false.
  */
 function isValidURL(str) {
+  // Cloud Storage links (gs://bucket/path) are read by the Cloud Function.
+  if (/^gs:\/\/[a-z0-9][-a-z0-9_.]{1,220}\/.+$/.test(str)) {
+    return true;
+  }
   return /^(http(s):\/\/.)[-a-zA-Z0-9@:%._\+~#=]{2,256}\.[a-z]{2,6}\b([-a-zA-Z0-9@:%_\+.~#?&//=]*)$/g.test(
     str,
   );
