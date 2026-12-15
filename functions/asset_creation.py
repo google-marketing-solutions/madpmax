@@ -14,8 +14,10 @@
 """Provides functionality to create assets in Google Ads."""
 
 from collections.abc import Mapping, MutableMapping, Sequence
+import time
 from typing import Any, TypeAlias
 import uuid
+from absl import logging
 import ads_api
 import data_references
 from drive_api import DriveService
@@ -237,21 +239,11 @@ class AssetService:
         uploading to the sheet.
     """
     for customer_id in operations:
-      response, error_message = self._google_ads_service.bulk_mutate(
-          operations[customer_id], customer_id, True
+      status_to_row_mapping.update(
+          self._upload_customer_assets(
+              customer_id, operations[customer_id], message_mapping
+          )
       )
-      if error_message:
-        raise ValueError(f"Couldn't update Assets \n {error_message}")
-
-      if response:
-        status_to_row_mapping.update(
-            self._google_ads_service.process_asset_results(
-                response,
-                operations[customer_id],
-                message_mapping,
-                data_references.SheetNames.assets,
-            )
-        )
 
     self.sheet_service.bulk_update_sheet_status(
         data_references.SheetNames.assets,
@@ -260,6 +252,145 @@ class AssetService:
         data_references.Assets.asset_group_asset,
         status_to_row_mapping,
     )
+
+  def _upload_customer_assets(
+      self,
+      customer_id: str,
+      operations: Sequence[Any],
+      message_mapping: Mapping[str, int],
+  ) -> dict[int, dict[str, str]]:
+    """Uploads one account's assets and sends temporary row failures again.
+
+    The rows go to Google Ads with partial failure on, so good rows are saved
+    at once. Rows whose errors are all temporary (for example another change
+    being saved at the same time) are sent again on their own, up to
+    ads_api.MAX_ATTEMPTS times in total. Rows that were saved are never sent
+    again.
+
+    Args:
+      customer_id: Google Ads customer id.
+      operations: Asset and link operations, one pair per row.
+      message_mapping: Mapping of the asset resource names to their rows.
+
+    Returns:
+      Mapping of the rows to their status, message and asset group asset.
+
+    Raises:
+      ValueError: Google Ads rejected the first request as a whole.
+    """
+    results = {}
+    row_mapping = dict(message_mapping)
+    # One group per row: [asset, link], or [link] once the asset is created.
+    groups = [
+        list(operations[index : index + 2])
+        for index in range(0, len(operations), 2)
+    ]
+    for attempt in range(1, ads_api.MAX_ATTEMPTS + 1):
+      operations = [operation for group in groups for operation in group]
+      response, error_message = self._google_ads_service.bulk_mutate(
+          operations, customer_id, True
+      )
+      if error_message:
+        if attempt == 1:
+          raise ValueError(f"Couldn't update Assets \n {error_message}")
+        # The rows keep the errors of the previous attempt.
+        break
+      if not response:
+        break
+      results.update(
+          self._google_ads_service.process_asset_results(
+              response,
+              operations,
+              row_mapping,
+              data_references.SheetNames.assets,
+          )
+      )
+      if attempt == ads_api.MAX_ATTEMPTS:
+        break
+      groups = self._groups_to_send_again(groups, response, row_mapping)
+      if not groups:
+        break
+      delay = ads_api.retry_delay(attempt)
+      logging.warning(
+          "%d Assets rows failed for a temporary reason. Sending them again"
+          " in %.1f s (attempt %d of %d).",
+          len(groups),
+          delay,
+          attempt + 1,
+          ads_api.MAX_ATTEMPTS,
+      )
+      time.sleep(delay)
+    return results
+
+  def _groups_to_send_again(
+      self,
+      groups: Sequence[Sequence[Any]],
+      response: ads_api.ApiResponse,
+      row_mapping: MutableMapping[str, int],
+  ) -> list[list[Any]]:
+    """Returns the rows that failed only for temporary reasons.
+
+    If a row's asset failed, the asset and link are sent again (the link
+    depends on the asset). If only the link failed, the link is sent again with
+    the asset that Google Ads created, and that asset is added to row_mapping.
+
+    Args:
+      groups: Operations of the last attempt, one group per row: [asset, link]
+        or [link].
+      response: Response of the last attempt.
+      row_mapping: Mapping of the asset resource names to their rows.
+
+    Returns:
+      The groups to send again.
+    """
+    failed = self._google_ads_service.failed_operations(response)
+    to_send = []
+    index = 0
+    for group in groups:
+      link_index = index + len(group) - 1
+      if len(group) == 2 and index in failed:
+        if failed[index]:
+          to_send.append(list(group))
+      elif failed.get(link_index):
+        link_operation = group[-1]
+        if len(group) == 2:
+          link_operation = self._link_to_created_asset(
+              group, response.mutate_operation_responses[index], row_mapping
+          )
+        if link_operation:
+          to_send.append([link_operation])
+      index += len(group)
+    return to_send
+
+  def _link_to_created_asset(
+      self,
+      group: Sequence[Any],
+      asset_response: Any,
+      row_mapping: MutableMapping[str, int],
+  ) -> Any | None:
+    """Returns a copy of a row's link that points to the created asset.
+
+    Args:
+      group: The row's [asset, link] operations.
+      asset_response: Google Ads result of the asset operation.
+      row_mapping: Mapping of the asset resource names to their rows. The
+        created asset is added to it.
+
+    Returns:
+      The link operation, or None if Google Ads didn't return the asset.
+    """
+    created_asset = asset_response.asset_result.resource_name
+    if not created_asset:
+      return None
+    asset_operation, link_operation = group
+    row_mapping[created_asset] = row_mapping[
+        asset_operation.asset_operation.create.resource_name
+    ]
+    link_operation = type(link_operation).deserialize(
+        type(link_operation).serialize(link_operation)
+    )
+    link_operation.asset_group_asset_operation.create.asset = created_asset
+    return link_operation
 
   def create_asset(
       self, asset_type: str, asset_value: str, customer_id: str
