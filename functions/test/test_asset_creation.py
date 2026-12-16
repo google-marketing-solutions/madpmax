@@ -309,6 +309,101 @@ class TestAssetService(unittest.TestCase):
       self.asset_service.upload_assets_to_sheet(operations, {}, {})
 
 
+_LOGO_LINK = "customers/123/assetGroupAssets/1~2~LOGO"
+_HEADLINE_LINK = "customers/123/assetGroupAssets/1~3~HEADLINE"
+
+
+class ImagePreviewTest(unittest.TestCase):
+  """Thumbnails of uploaded image rows. No request is sent."""
+
+  def setUp(self):
+    super().setUp()
+    self.google_ads_service = mock.Mock()
+    self.sheet_service = mock.MagicMock()
+    self.asset_service = AssetService(
+        mock.Mock(), self.google_ads_service, self.sheet_service, mock.Mock()
+    )
+    self.enterContext(
+        mock.patch.object(
+            self.asset_service,
+            "_upload_customer_assets",
+            autospec=True,
+            return_value={
+                0: {
+                    "status": data_references.RowStatus.uploaded,
+                    "message": "",
+                    "asset_group_asset": _LOGO_LINK,
+                },
+                1: {
+                    "status": data_references.RowStatus.uploaded,
+                    "message": "",
+                    "asset_group_asset": _HEADLINE_LINK,
+                },
+                2: {
+                    "status": data_references.RowStatus.error,
+                    "message": "Image too small",
+                    "asset_group_asset": "",
+                },
+            },
+        )
+    )
+
+  def _upload(self):
+    self.asset_service.upload_assets_to_sheet(
+        {"123": ["asset", "link"]}, {}, {}
+    )
+    call = self.sheet_service.bulk_update_sheet_status.call_args
+    self.assertEqual(
+        call.kwargs["thumbnail_col_id"], data_references.Assets.asset_thumbnail
+    )
+    return call.args[4]
+
+  def test_uploaded_image_rows_get_google_ads_image_address(self):
+    self.google_ads_service.retrieve_image_urls.return_value = {
+        _LOGO_LINK: "https://example.com/logo"
+    }
+
+    results = self._upload()
+
+    self.google_ads_service.retrieve_image_urls.assert_called_once_with(
+        "123", [_LOGO_LINK]
+    )
+    self.assertEqual(results[0]["image_url"], "https://example.com/logo")
+    self.assertNotIn("image_url", results[1])
+    self.assertNotIn("image_url", results[2])
+
+  def test_failed_lookup_keeps_the_row_statuses(self):
+    self.google_ads_service.retrieve_image_urls.side_effect = RuntimeError(
+        "Lookup failed"
+    )
+
+    with self.assertLogs(level="WARNING"):
+      results = self._upload()
+
+    self.assertEqual(
+        {row: result["status"] for row, result in results.items()},
+        {
+            0: data_references.RowStatus.uploaded,
+            1: data_references.RowStatus.uploaded,
+            2: data_references.RowStatus.error,
+        },
+    )
+    self.assertNotIn("image_url", results[0])
+
+  def test_no_lookup_without_uploaded_image_rows(self):
+    self.asset_service._upload_customer_assets.return_value = {  # pylint: disable=protected-access
+        1: {
+            "status": data_references.RowStatus.uploaded,
+            "message": "",
+            "asset_group_asset": _HEADLINE_LINK,
+        },
+    }
+
+    self._upload()
+
+    self.google_ads_service.retrieve_image_urls.assert_not_called()
+
+
 class BrandGuidelinesAssetsTest(unittest.TestCase):
   """Assets tab rows on campaigns with brand guidelines. No request is sent."""
 

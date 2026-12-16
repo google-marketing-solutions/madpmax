@@ -239,11 +239,11 @@ class AssetService:
         uploading to the sheet.
     """
     for customer_id in operations:
-      status_to_row_mapping.update(
-          self._upload_customer_assets(
-              customer_id, operations[customer_id], message_mapping
-          )
+      customer_results = self._upload_customer_assets(
+          customer_id, operations[customer_id], message_mapping
       )
+      self._add_image_urls(customer_id, customer_results)
+      status_to_row_mapping.update(customer_results)
 
     self.sheet_service.bulk_update_sheet_status(
         data_references.SheetNames.assets,
@@ -251,7 +251,48 @@ class AssetService:
         data_references.Assets.error_message,
         data_references.Assets.asset_group_asset,
         status_to_row_mapping,
+        thumbnail_col_id=data_references.Assets.asset_thumbnail,
     )
+
+  def _add_image_urls(
+      self, customer_id: str, results: Mapping[int, MutableMapping[str, str]]
+  ) -> None:
+    """Adds where Google Ads keeps each uploaded image to its row result.
+
+    The Sheet can't show images from Drive or Cloud Storage links, so the row's
+    thumbnail shows Google Ads' own copy instead. The row's link stays as it
+    is. If the lookup fails, the rows keep their status without a thumbnail.
+
+    Args:
+      customer_id: Google Ads customer id.
+      results: Mapping of the rows to their status, message and asset group
+        asset. Uploaded image rows get an "image_url".
+    """
+    links = {
+        row: result["asset_group_asset"]
+        for row, result in results.items()
+        if result.get("status") == data_references.RowStatus.uploaded
+        and result.get("asset_group_asset", "").rsplit("~", 1)[-1]
+        in ads_api.IMAGE_FIELD_TYPES
+    }
+    if not links:
+      return
+    try:
+      image_urls = self._google_ads_service.retrieve_image_urls(
+          customer_id, list(links.values())
+      )
+    # The rows are already saved in Google Ads, so their status must still be
+    # written to the Sheet whatever goes wrong here.
+    except Exception as e:  # pylint: disable=broad-exception-caught
+      logging.warning(
+          "Couldn't read the uploaded images from Google Ads, so their rows get"
+          " no thumbnail: %s",
+          e,
+      )
+      return
+    for row, link in links.items():
+      if link in image_urls:
+        results[row]["image_url"] = image_urls[link]
 
   def _upload_customer_assets(
       self,

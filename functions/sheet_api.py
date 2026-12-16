@@ -321,19 +321,25 @@ class SheetsService:
     return dropdown
 
   def get_thumbnail(
-      self, row_index: int, col_index: int, sheet_id: str
+      self, row_index: int, col_index: int, sheet_id: str, image_url: str = ""
   ) -> _Thumbnail:
-    """Retrieves target cells to update checkbox in the Sheet.
+    """Retrieves target cells to update thumbnail in the Sheet.
 
     Args:
       row_index: Row index of the target cell.
       col_index: Column index of the target cell.
       sheet_id: Sheet id for the Sheet.
+      image_url: Address of the image to show. If empty, the thumbnail shows the
+        link in the row's Source URL column.
 
     Returns:
       thumbnail: Cell information for updating cell with image formula.
     """
-    formula = "=IMAGE(I" + str(row_index + 1) + ")"
+    if image_url:
+      # Quotes are doubled so the address stays one text value in the formula.
+      formula = '=IMAGE("' + image_url.replace('"', '""') + '")'
+    else:
+      formula = "=IMAGE(I" + str(row_index + 1) + ")"
     thumbnail = {
         "updateCells": {
             "start": {
@@ -448,6 +454,7 @@ class SheetsService:
       message_col_id: int,
       asset_resource_col_id: int,
       results: Mapping[str, str | Mapping[str, str]],
+      thumbnail_col_id: int | None = None,
   ) -> None:
     """Update status and error message in the sheet.
 
@@ -457,6 +464,8 @@ class SheetsService:
       message_col_id: Column number of the error message on the sheet.
       asset_resource_col_id: Column number of the error message on the sheet.
       results: Array of containing status, error messages and asset resources.
+      thumbnail_col_id: Column number of the thumbnail on the sheet. Rows with
+        an "image_url" result show that image there.
 
     Raises:
       Exception: If unknown error occurs while updating rows.
@@ -483,6 +492,14 @@ class SheetsService:
           sheet_id,
       )
       update_request_list.append(asset_resource)
+
+      image_url = results[row].get("image_url")
+      if thumbnail_col_id is not None and image_url:
+        update_request_list.append(
+            self.get_thumbnail(
+                row_to_update, thumbnail_col_id, sheet_id, image_url
+            )
+        )
 
     try:
       if update_request_list:

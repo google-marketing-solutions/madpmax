@@ -48,6 +48,18 @@ _TEMPORARY_ERROR_CODES: frozenset[tuple[str, str]] = frozenset(
     }
 )
 MAX_ATTEMPTS: int = 3
+# Asset group fields that hold an image. An asset group asset resource name ends
+# with its field, for example "customers/1/assetGroupAssets/2~3~LOGO".
+IMAGE_FIELD_TYPES: frozenset[str] = frozenset(
+    {
+        "MARKETING_IMAGE",
+        "SQUARE_MARKETING_IMAGE",
+        "PORTRAIT_MARKETING_IMAGE",
+        "TALL_PORTRAIT_MARKETING_IMAGE",
+        "LOGO",
+        "LANDSCAPE_LOGO",
+    }
+)
 _FIRST_RETRY_DELAY_SECONDS: float = 1.0
 _MAX_RETRY_JITTER_SECONDS: float = 0.5
 
@@ -592,6 +604,42 @@ class AdService:
     return self._google_ads_client.get_service("GoogleAdsService").search(
         customer_id=customer_id, query=query
     )
+
+  def retrieve_image_urls(
+      self, customer_id: str, asset_group_assets: Sequence[str]
+  ) -> dict[str, str]:
+    """Returns where Google Ads keeps its own copy of each linked image.
+
+    Args:
+      customer_id: Google ads customer id.
+      asset_group_assets: Resource names of asset group assets that link an
+        image.
+
+    Returns:
+      Mapping of the asset group asset resource names to the image addresses.
+      Links without an image address are left out.
+
+    Raises:
+      errors.GoogleAdsException: If the search fails.
+    """
+    if not asset_group_assets:
+      return {}
+    names = ", ".join(f"'{name}'" for name in asset_group_assets)
+    query = f"""
+        SELECT
+          asset_group_asset.resource_name,
+          asset.image_asset.full_size.url
+        FROM asset_group_asset
+        WHERE asset_group_asset.resource_name IN ({names})"""
+    service = self._google_ads_client.get_service("GoogleAdsService")
+    rows = _call_with_retry(
+        lambda: list(service.search(customer_id=customer_id, query=query))
+    )
+    return {
+        row.asset_group_asset.resource_name: row.asset.image_asset.full_size.url
+        for row in rows
+        if row.asset.image_asset.full_size.url
+    }
 
   def retrieve_sitelinks(self, customer_id: str) -> ApiResponse:
     """Retrieve all active pMax asset groups from Google Ads.
