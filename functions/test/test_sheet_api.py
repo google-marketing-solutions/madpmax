@@ -319,5 +319,89 @@ class TestSheetService(unittest.TestCase):
         body={"range": "DropDownConfig!N3", "values": [[formula]]},
     )
 
+  def test_get_thumbnail_shows_the_source_url_by_default(self):
+    thumbnail = self.sheet_service.get_thumbnail(9, 9, "sheet-1")
+
+    cell = thumbnail["updateCells"]["rows"][0]["values"][0]
+    self.assertEqual(cell["userEnteredValue"]["formulaValue"], "=IMAGE(I10)")
+
+  def test_get_thumbnail_shows_the_given_image(self):
+    thumbnail = self.sheet_service.get_thumbnail(
+        9, 9, "sheet-1", 'https://example.com/a"b'
+    )
+
+    cell = thumbnail["updateCells"]["rows"][0]["values"][0]
+    self.assertEqual(
+        cell["userEnteredValue"]["formulaValue"],
+        '=IMAGE("https://example.com/a""b")',
+    )
+
+  @mock.patch.object(SheetsService, "batch_update_requests", autospec=True)
+  @mock.patch.object(SheetsService, "get_sheet_id", autospec=True)
+  def test_bulk_update_sheet_status_writes_thumbnails_for_image_rows(
+      self, get_sheet_id, batch_update_requests
+  ):
+    get_sheet_id.return_value = "sheet-1"
+    results = {
+        0: {
+            "status": data_references.RowStatus.uploaded,
+            "message": "",
+            "asset_group_asset": "customers/1/assetGroupAssets/2~3~LOGO",
+            "image_url": "https://example.com/logo",
+        },
+        1: {
+            "status": data_references.RowStatus.uploaded,
+            "message": "",
+            "asset_group_asset": "customers/1/assetGroupAssets/2~4~HEADLINE",
+        },
+    }
+
+    self.sheet_service.bulk_update_sheet_status(
+        data_references.SheetNames.assets,
+        data_references.Assets.status,
+        data_references.Assets.error_message,
+        data_references.Assets.asset_group_asset,
+        results,
+        thumbnail_col_id=data_references.Assets.asset_thumbnail,
+    )
+
+    requests = batch_update_requests.call_args.args[1]
+    formulas = [
+        request["updateCells"]["rows"][0]["values"][0]["userEnteredValue"][
+            "formulaValue"
+        ]
+        for request in requests
+        if "formulaValue"
+        in request["updateCells"]["rows"][0]["values"][0]["userEnteredValue"]
+    ]
+    self.assertEqual(formulas, ['=IMAGE("https://example.com/logo")'])
+    self.assertEqual(len(requests), 7)
+
+  @mock.patch.object(SheetsService, "batch_update_requests", autospec=True)
+  @mock.patch.object(SheetsService, "get_sheet_id", autospec=True)
+  def test_bulk_update_sheet_status_without_thumbnail_column(
+      self, get_sheet_id, batch_update_requests
+  ):
+    get_sheet_id.return_value = "sheet-1"
+    results = {
+        0: {
+            "status": data_references.RowStatus.uploaded,
+            "message": "",
+            "asset_group_asset": "customers/1/assetGroupAssets/2~3~LOGO",
+            "image_url": "https://example.com/logo",
+        },
+    }
+
+    self.sheet_service.bulk_update_sheet_status(
+        data_references.SheetNames.assets,
+        data_references.Assets.status,
+        data_references.Assets.error_message,
+        data_references.Assets.asset_group_asset,
+        results,
+    )
+
+    self.assertEqual(len(batch_update_requests.call_args.args[1]), 3)
+
+
 if __name__ == "__main__":
   unittest.main()

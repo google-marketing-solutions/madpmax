@@ -85,6 +85,60 @@ class BrandGuidelinesLookupTest(unittest.TestCase):
 
 
 @mock.patch.object(ads_api.time, "sleep", autospec=True)
+class ImageUrlLookupTest(unittest.TestCase):
+
+  def setUp(self):
+    super().setUp()
+    self.ads_client = mock.Mock()
+    self.search = self.ads_client.get_service.return_value.search
+    self.ad_service = ads_api.AdService(self.ads_client)
+
+  def _row(self, link: str, url: str) -> mock.Mock:
+    row = mock.Mock()
+    row.asset_group_asset.resource_name = link
+    row.asset.image_asset.full_size.url = url
+    return row
+
+  def test_returns_the_image_address_of_each_link(self, sleep):
+    links = [
+        "customers/123/assetGroupAssets/1~2~LOGO",
+        "customers/123/assetGroupAssets/1~3~MARKETING_IMAGE",
+    ]
+    self.search.return_value = [
+        self._row(links[0], "https://example.com/logo"),
+        self._row(links[1], ""),
+    ]
+
+    urls = self.ad_service.retrieve_image_urls("123", links)
+
+    self.assertEqual(urls, {links[0]: "https://example.com/logo"})
+    query = self.search.call_args.kwargs["query"]
+    self.assertIn("asset.image_asset.full_size.url", query)
+    self.assertIn(f"IN ('{links[0]}', '{links[1]}')", query)
+    self.assertEqual(self.search.call_args.kwargs["customer_id"], "123")
+    sleep.assert_not_called()
+
+  def test_sends_no_request_without_links(self, sleep):
+    self.assertEqual(self.ad_service.retrieve_image_urls("123", []), {})
+
+    self.search.assert_not_called()
+    sleep.assert_not_called()
+
+  def test_searches_again_after_a_temporary_rejection(self, sleep):
+    link = "customers/123/assetGroupAssets/1~2~LOGO"
+    self.search.side_effect = [
+        _rejection(_CONCURRENT_MODIFICATION),
+        [self._row(link, "https://example.com/logo")],
+    ]
+
+    urls = self.ad_service.retrieve_image_urls("123", [link])
+
+    self.assertEqual(urls, {link: "https://example.com/logo"})
+    self.assertEqual(self.search.call_count, 2)
+    sleep.assert_called_once()
+
+
+@mock.patch.object(ads_api.time, "sleep", autospec=True)
 class BulkMutateRetryTest(unittest.TestCase):
 
   def setUp(self):

@@ -51,6 +51,7 @@ Follow these steps for each component:
 ### Additional Tips
 * Use the spreadsheet functions (drag down, copy/paste) for efficient data entry.
 * For Image assets, use a Google Drive link, a Cloud Storage link (see below), or a publicly accessible URL (ideally from a CDN). YouTube videos need a YouTube link.
+* After an image row on the Assets tab is uploaded, its Thumbnail shows the copy Google Ads keeps, so it also works for Drive and Cloud Storage links. The Source URL keeps your link.
 
 ### Images in Cloud Storage
 You can keep your images and logos in a Cloud Storage bucket and put their links in the Sheet. Any of these formats works:
