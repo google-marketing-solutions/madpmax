@@ -50,4 +50,17 @@ Follow these steps for each component:
 
 ### Additional Tips
 * Use the spreadsheet functions (drag down, copy/paste) for efficient data entry.
-* For Image and YouTube assets, provide publicly accessible URLs (ideally from a CDN).
+* For Image assets, use a Google Drive link, a Cloud Storage link (see below), or a publicly accessible URL (ideally from a CDN). YouTube videos need a YouTube link.
+
+### Images in Cloud Storage
+You can keep your images and logos in a Cloud Storage bucket and put their links in the Sheet. Any of these formats works:
+* `gs://my-bucket/folder/image.png`
+* `https://storage.googleapis.com/my-bucket/folder/image.png`
+* `https://storage.cloud.google.com/my-bucket/folder/image.png` (the link Cloud Console copies)
+
+Mad PMax reads the files with its own service account, `mad-pmax-runner@<your-project-id>.iam.gserviceaccount.com`, so the bucket doesn't need to be public.
+* **Bucket in the project where Mad PMax is installed:** no setup is needed. The service account can read all buckets in that project.
+* **Bucket in another project:** give the service account the **Storage Object Viewer** role on that bucket (in Cloud Console: the bucket → Permissions → Grant access).
+
+If a file can't be read, the row shows an error that says whether access is missing or the file wasn't found.
+Anyone who can edit the Sheet can upload any image the service account can read, so keep creatives in buckets meant for them.
