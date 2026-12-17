@@ -18,7 +18,15 @@ Follow these steps for each component:
   **New Campaigns (NewCampaigns tab)**:
   1. Select the Google Ads account from the dropdown.
   2. Fill in the campaign details (name, budget, etc.).
-  3. Click "Upload to Google Ads"
+  3. Optionally, choose a new-customer goal in the NewCustomerAcquisition column:
+     * Blank or `TARGET_ALL_EQUALLY`: no new-customer goal (new and existing customers are treated the same).
+     * `BID_HIGHER_FOR_NEW_CUSTOMER`: bid higher for new customers than for existing customers. Needs the MaximizeConversionValue bidding strategy.
+     * `TARGET_NEW_CUSTOMER`: only bid for new customers.
+
+     The account needs a customer acquisition goal in Google Ads; for `BID_HIGHER_FOR_NEW_CUSTOMER`, also set the extra value for new customers on that goal. If the campaign is created but the goal can't be set, the row is still marked UPLOADED and the Error Message column says why; turn the goal on in the campaign settings in Google Ads.
+  4. Click "Upload to Google Ads"
+
+  Note: The NewCampaigns columns are A–L for the campaign settings, M NewCustomerAcquisition, N Business Name, O Logo (both reserved for brand guidelines) and P Error Message. Sheets made before this change have Error Message in column M: move it to P.
 
 **New Asset Groups (NewAssetGroup tab)**:
  1. Select the account and campaign.
