@@ -14,6 +14,7 @@
 """Provides functionality to delete Asset Group Assets in Google Ads."""
 
 from collections.abc import Mapping, Sequence
+import time
 from typing import TypeAlias
 from absl import logging
 import ads_api
@@ -123,9 +124,11 @@ class AssetDeletionService:
 
     for sheet_row_index, asset in enumerate(asset_data):
       if (
-          asset[data_references.Assets.status]
-          == data_references.RowStatus.uploaded and
-          asset[data_references.Assets.delete_asset] == "TRUE"
+          # The Sheets API returns a blank row as an empty list.
+          len(asset) > data_references.Assets.customer_name
+          and asset[data_references.Assets.status]
+          == data_references.RowStatus.uploaded
+          and asset[data_references.Assets.delete_asset] == "TRUE"
       ):
         customer_name = asset[data_references.Assets.customer_name]
         if customer_name not in customer_mapping:
@@ -162,43 +165,141 @@ class AssetDeletionService:
 
   def process_api_deletion_operations(
       self,
-      operations: Mapping[str, Mapping[str, str]],
-      row_to_operations_mapping: Mapping[str, str],
-  ) -> None:
-    """Uploading asset results to the sheet.
+      operations: Mapping[str, Sequence[AssetGroupAssetOperation]],
+      row_to_operations_mapping: Mapping[str, Sequence[int]],
+  ) -> tuple[list[int], dict[int, Mapping[str, str]]]:
+    """Sends the delete operations of each account and collects the results.
 
     Args:
-      operations: List of operations from asset deletion.
-      row_to_operations_mapping: Mapping of the resourse name and related row
-          for uploading to the sheet.
+      operations: Delete operations by customer id.
+      row_to_operations_mapping: Sheet rows of the operations by customer id,
+        in the same order as the operations.
 
     Returns:
       A tuple containing a list with all row numbers of successfully processed
       API requests, and a Mapping between the row in the sheet and error
       message from the response for the rows that failed.
     """
-    error_rows = []
     all_rows = []
     error_sheet_output = {}
 
     for customer_id in operations:
-      all_rows.extend(row_to_operations_mapping[customer_id])
-      response, error_message = self._google_ads_service.bulk_mutate(
-          operations[customer_id], customer_id, True
+      rows = row_to_operations_mapping[customer_id]
+      all_rows.extend(rows)
+      if not customer_id:
+        error_sheet_output.update(
+            self._rows_with_error(
+                "Account isn't in the CustomerList. Check the name or run"
+                " Refresh.",
+                rows,
+                operations[customer_id],
+            )
+        )
+        continue
+      error_sheet_output.update(
+          self._delete_customer_assets(
+              customer_id, operations[customer_id], rows
+          )
       )
-      if error_message:
-        raise ValueError(f"Couldn't update Assets \n {error_message}")
-      if response:
-        customer_sheet_output = self.process_asset_errors(
-            response, row_to_operations_mapping[customer_id],
-            operations[customer_id])
-        error_sheet_output.update(customer_sheet_output)
-        error_rows.extend(list(customer_sheet_output.keys()))
 
-    rows_for_removal = list(set(all_rows) - set(error_rows))
+    rows_for_removal = list(set(all_rows) - set(error_sheet_output))
     rows_for_removal.sort(reverse=True)
 
     return rows_for_removal, error_sheet_output
+
+  def _delete_customer_assets(
+      self,
+      customer_id: str,
+      operations: Sequence[AssetGroupAssetOperation],
+      rows: Sequence[int],
+  ) -> dict[int, Mapping[str, str]]:
+    """Sends the delete operations of one account, with retries.
+
+    Rows that failed only for temporary reasons are sent again, up to
+    ads_api.MAX_ATTEMPTS times in total. Rows that were deleted are never sent
+    again.
+
+    Args:
+      customer_id: Google Ads customer id.
+      operations: Delete operations of the account.
+      rows: Sheet rows of the operations, in the same order.
+
+    Returns:
+      Mapping between the rows that failed and their status and message.
+    """
+    errors = {}
+    # Positions in operations and rows that still have to be sent.
+    pending = list(range(len(operations)))
+    for attempt in range(1, ads_api.MAX_ATTEMPTS + 1):
+      sent_operations = [operations[index] for index in pending]
+      sent_rows = [rows[index] for index in pending]
+      response, error_message = self._google_ads_service.bulk_mutate(
+          sent_operations, customer_id, True
+      )
+      if error_message:
+        if attempt == 1:
+          errors.update(
+              self._rows_with_error(
+                  f"Couldn't delete the asset.\n{error_message}",
+                  sent_rows,
+                  sent_operations,
+              )
+          )
+        # Otherwise the rows keep the errors of the previous attempt.
+        break
+      if not response:
+        break
+      attempt_errors = self.process_asset_errors(
+          response, sent_rows, sent_operations
+      )
+      for row in sent_rows:
+        if row in attempt_errors:
+          errors[row] = attempt_errors[row]
+        else:
+          errors.pop(row, None)
+
+      failed = self._google_ads_service.failed_operations(response)
+      pending = [pending[index] for index in sorted(failed) if failed[index]]
+      if not pending or attempt == ads_api.MAX_ATTEMPTS:
+        break
+      delay = ads_api.retry_delay(attempt)
+      logging.warning(
+          "%d Assets rows couldn't be deleted for a temporary reason. Sending"
+          " them again in %.1f s (attempt %d of %d).",
+          len(pending),
+          delay,
+          attempt + 1,
+          ads_api.MAX_ATTEMPTS,
+      )
+      time.sleep(delay)
+    return errors
+
+  def _rows_with_error(
+      self,
+      message: str,
+      rows: Sequence[int],
+      operations: Sequence[AssetGroupAssetOperation],
+  ) -> dict[int, Mapping[str, str]]:
+    """Returns the same error for each row.
+
+    The asset is still in Google Ads, so the row stays UPLOADED.
+
+    Args:
+      message: Error message to write to each row.
+      rows: Sheet rows of the operations.
+      operations: Delete operations, in the same order as rows.
+
+    Returns:
+      Mapping between the rows and their status and message.
+    """
+    return {
+        row: {
+            "status": data_references.RowStatus.uploaded,
+            "message": message,
+            "asset_group_asset": operation.asset_group_asset_operation.remove,
+        }
+        for row, operation in zip(rows, operations)
+    }
 
   def process_asset_errors(
       self,
@@ -233,6 +334,9 @@ class AssetDeletionService:
         google_ads_failure = type(failure_message)
         failure_object = google_ads_failure.deserialize(error_detail.value)
         for error in failure_object.errors:
+          if not error.location.field_path_elements:
+            logging.error("Error without an operation index: %s", error)
+            continue
           # Construct a list that details which element in
           # the above ad_group_operations list failed (by index number)
           # as well as the error message and error code.
