@@ -24,6 +24,7 @@ from google.ads.googleads.v26.errors.types import database_error
 from google.ads.googleads.v26.errors.types import errors as error_types
 from google.ads.googleads.v26.errors.types import internal_error
 from google.ads.googleads.v26.errors.types import quota_error
+from google.ads.googleads.v26.resources.types import campaign as campaign_resource
 from google.auth import credentials
 import grpc
 import main
@@ -320,6 +321,25 @@ class BulkMutateRetryTest(unittest.TestCase):
     self.assertIs(first_request, second_request)
     self.assertEqual(first_request.mutate_operations, ["operation"])
     self.assertIs(first_request.partial_failure, True)
+
+
+class RetrieveAllCampaignsTest(unittest.TestCase):
+
+  def test_reads_brand_guidelines_in_the_same_query(self):
+    ads_client = mock.Mock()
+    search = ads_client.get_service.return_value.search
+
+    ads_api.AdService(ads_client).retrieve_all_campaigns("123")
+
+    search.assert_called_once()
+    query = search.call_args.kwargs["query"]
+    self.assertIn("campaign.brand_guidelines_enabled", query)
+    self.assertEqual(search.call_args.kwargs["customer_id"], "123")
+
+  def test_brand_guidelines_field_exists_in_the_api(self):
+    self.assertIn(
+        "brand_guidelines_enabled", campaign_resource.Campaign.meta.fields
+    )
 
 
 if __name__ == "__main__":

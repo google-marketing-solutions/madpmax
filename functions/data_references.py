@@ -97,7 +97,7 @@ class SheetRanges:
     assets: Range in spreadsheet containing assets details and input.
   """
   customers: str = "A6:B"
-  campaigns: str = "A6:D"
+  campaigns: str = "A6:E"
   new_campaigns: str = "A6:O"
   asset_groups: str = "A6:F"
   new_asset_groups: str = "A6:AU"
@@ -184,11 +184,28 @@ class CampaignList:
     customer_id: Column ID for customer id in the CustomerList sheet.
     campaign_name: Column ID for customer name in the CustomerList sheet.
     campaign_id: Column ID for customer id in the CustomerList sheet.
+    brand_guidelines: Column ID for whether the campaign has brand guidelines
+      switched on ("Yes" or "No", see BrandGuidelines).
   """
+
   customer_name: int = 0
   customer_id: int = 1
   campaign_name: int = 2
   campaign_id: int = 3
+  brand_guidelines: int = 4
+
+
+@dataclasses.dataclass(frozen=True)
+class BrandGuidelines:
+  """Values of the Brand Guidelines column in the CampaignList sheet.
+
+  Atrributes:
+    enabled: The campaign has brand guidelines switched on.
+    disabled: The campaign doesn't have brand guidelines switched on.
+  """
+
+  enabled: str = "Yes"
+  disabled: str = "No"
 
 
 @dataclasses.dataclass(frozen=True)
