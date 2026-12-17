@@ -99,6 +99,53 @@ class TestUtils(unittest.TestCase):
         message_col_id=data_references.NewCampaigns.error_message,
     )
 
+  def test_process_operations_row_error_uses_the_sitelinks_columns(self):
+    """A Sitelinks row error is written to the Sitelinks columns."""
+    self.sheet_service.get_sheet_id.return_value = "1234abd"
+
+    utils.process_operations_and_errors(
+        None,
+        None,
+        "A row error",
+        3,
+        self.sheet_service,
+        self.google_ads_service,
+        data_references.SheetNames.sitelinks,
+    )
+
+    self.google_ads_service.bulk_mutate.assert_not_called()
+    self.sheet_service.variable_update_sheet_status.assert_called_once_with(
+        3,
+        "1234abd",
+        data_references.Sitelinks.upload_status,
+        data_references.RowStatus.error,
+        error_message="A row error",
+        message_col_id=data_references.Sitelinks.error_message,
+    )
+
+  def test_process_operations_row_error_uses_the_new_campaigns_columns(self):
+    """A NewCampaigns row error is written to the NewCampaigns columns."""
+    self.sheet_service.get_sheet_id.return_value = "1234abd"
+
+    utils.process_operations_and_errors(
+        None,
+        None,
+        "A row error",
+        3,
+        self.sheet_service,
+        self.google_ads_service,
+        data_references.SheetNames.new_campaigns,
+    )
+
+    self.sheet_service.variable_update_sheet_status.assert_called_once_with(
+        3,
+        "1234abd",
+        data_references.NewCampaigns.campaign_upload_status,
+        data_references.RowStatus.error,
+        error_message="A row error",
+        message_col_id=data_references.NewCampaigns.error_message,
+    )
+
   def test_process_api_response_and_errors_no_errors(self):
     """Test processing of API response.
 
@@ -201,3 +248,17 @@ class TestUtils(unittest.TestCase):
 
     self.assertIsNone(utils.retrieve_campaign_id(
         "customer_name_1", "campaign_name_1", mock_sheets_service))
+
+  def test_retrieve_campaign_id_matches_the_name_columns(self):
+    """A name in another column of the CampaignList is not a match."""
+    self.sheet_service.get_sheet_values.return_value = [
+        ["campaign_name_1", "id_1", "customer_name_1", "id_2"],
+        ["customer_name_1", "id_3", "campaign_name_1", "id_4"],
+    ]
+
+    self.assertEqual(
+        utils.retrieve_campaign_id(
+            "customer_name_1", "campaign_name_1", self.sheet_service
+        ),
+        ("id_3", "id_4"),
+    )

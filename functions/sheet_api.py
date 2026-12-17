@@ -449,8 +449,8 @@ class SheetsService:
     if resource_col_id:
       request = self.get_status_note(
           row_index + _SHEET_HEADER_SIZE,
-          message_col_id,
-          error_message,
+          resource_col_id,
+          resource_name,
           sheet_id,
       )
       update_request_list.append(request)
