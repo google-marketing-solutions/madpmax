@@ -19,6 +19,7 @@ import math
 import uuid
 from absl import logging
 import ads_api
+from asset_creation import AssetService
 import data_references
 from google.ads.googleads import client
 from google.ads.googleads import errors
@@ -50,6 +51,10 @@ _NO_GOAL_NOTE: str = (
     "Campaign created without the new-customer goal: this account has no"
     " customer acquisition goal in Google Ads. Set one up in Google Ads, then"
     " turn it on in the campaign settings."
+)
+_BRAND_ASSETS_INCOMPLETE: str = (
+    "Fill in both Business Name and Logo to turn on brand guidelines, or leave"
+    " both blank."
 )
 
 
@@ -157,6 +162,7 @@ class CampaignService:
       google_ads_service: ads_api.AdService,
       sheet_service: SheetsService,
       google_ads_client: client.GoogleAdsClient,
+      asset_service: AssetService | None = None,
   ) -> None:
     """Constructs the CampaignService instance.
 
@@ -164,10 +170,13 @@ class CampaignService:
       google_ads_service: instance of google_ads_service.
       sheet_service: instance of sheet_service for dependancy injection.
       google_ads_client: Instance of Google Ads API client.
+      asset_service: Builds the business name and logo assets of campaigns with
+        brand guidelines. Needed only for rows that fill in both.
     """
     self.google_ads_service = google_ads_service
     self.sheet_service = sheet_service
     self._google_ads_client = google_ads_client
+    self._asset_service = asset_service
     self.budget_temporary_id = -2000
     self.performance_max_campaign_temporary_id = -100
     # New customer acquisition goal of each account, looked up once per run.
@@ -350,6 +359,16 @@ class CampaignService:
       budget_error = str(e)
 
     logging.info("Creating pMax Campaign API Operation")
+    business_name = campaign_data[
+        data_references.NewCampaigns.business_name
+    ].strip()
+    logo = campaign_data[data_references.NewCampaigns.logo].strip()
+    # Filling in both turns brand guidelines on. Google Ads needs both as
+    # campaign assets then, and the setting can't be turned off later.
+    brand_guidelines_enabled = bool(business_name and logo)
+    brand_error = (
+        _BRAND_ASSETS_INCOMPLETE if bool(business_name) != bool(logo) else None
+    )
     campaign_error = None
     campaign_operation = None
     try:
@@ -363,9 +382,19 @@ class CampaignService:
           campaign_data[data_references.NewCampaigns.campaign_start_date],
           campaign_data[data_references.NewCampaigns.campaign_end_date],
           campaign_data[data_references.NewCampaigns.eu_political_ads],
+          brand_guidelines_enabled,
       )
     except ValueError as e:
       campaign_error = str(e)
+
+    brand_operations = []
+    if brand_guidelines_enabled and not campaign_error:
+      try:
+        brand_operations = self._brand_asset_operations(
+            customer_id, business_name, logo
+        )
+      except ValueError as e:
+        brand_error = f"Logo: {e}"
 
     new_customer_error = None
     new_customer_target_option = None
@@ -378,12 +407,14 @@ class CampaignService:
       new_customer_error = str(e)
 
     error_message = "\n".join(
-        x for x in [budget_error, campaign_error, new_customer_error] if x
+        x
+        for x in [budget_error, campaign_error, brand_error, new_customer_error]
+        if x
     )
 
     result = {
         _CUSTOMER_ID: customer_id,
-        _OPERATIONS: (budget_operation, campaign_operation),
+        _OPERATIONS: (budget_operation, campaign_operation, *brand_operations),
         _ERROR_LOG: error_message,
         _NEW_CUSTOMER_TARGET: new_customer_target_option,
     }
@@ -392,6 +423,56 @@ class CampaignService:
       result[_OPERATIONS] = None
 
     return result
+
+  def _brand_asset_operations(
+      self, customer_id: str, business_name: str, logo: str
+  ) -> list[ads_api.AssetOperation]:
+    """Builds the brand guidelines assets of the campaign being created.
+
+    The business name and logo assets are created and linked to the campaign in
+    the same request as the campaign itself, using its temporary ID. They come
+    after the budget and campaign: first the two assets, then the two links.
+
+    Args:
+      customer_id: Google ads customer id.
+      business_name: Business Name cell.
+      logo: Logo cell: a Drive, Cloud Storage or web link to a square image.
+
+    Returns:
+      The asset operations followed by the campaign asset operations.
+
+    Raises:
+      ValueError: If the logo link isn't valid or the image can't be read.
+    """
+    if self._asset_service is None:
+      raise ValueError("Brand guidelines can't be set up in this run.")
+    campaign_resource_name = self._google_ads_client.get_service(
+        "CampaignService"
+    ).campaign_path(customer_id, self.performance_max_campaign_temporary_id)
+    field_types = self._google_ads_client.enums.AssetFieldTypeEnum
+    asset_operations = []
+    link_operations = []
+    for asset_type, value, field_type in (
+        (
+            data_references.AssetTypes.business_name,
+            business_name,
+            field_types.BUSINESS_NAME,
+        ),
+        (data_references.AssetTypes.square_logo, logo, field_types.LOGO),
+    ):
+      asset_operation = self._asset_service.create_asset(
+          asset_type, value, customer_id
+      )
+      asset_operations.append(asset_operation)
+      link_operation = self._google_ads_client.get_type("MutateOperation")
+      campaign_asset = link_operation.campaign_asset_operation.create
+      campaign_asset.asset = (
+          asset_operation.asset_operation.create.resource_name
+      )
+      campaign_asset.campaign = campaign_resource_name
+      campaign_asset.field_type = field_type
+      link_operations.append(link_operation)
+    return [*asset_operations, *link_operations]
 
   def create_campaign_budget_operation(
       self, customer_id: str, budget: str, budget_delivery_method: str

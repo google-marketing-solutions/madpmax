@@ -24,9 +24,10 @@ Follow these steps for each component:
      * `TARGET_NEW_CUSTOMER`: only bid for new customers.
 
      The account needs a customer acquisition goal in Google Ads; for `BID_HIGHER_FOR_NEW_CUSTOMER`, also set the extra value for new customers on that goal. If the campaign is created but the goal can't be set, the row is still marked UPLOADED and the Error Message column says why; turn the goal on in the campaign settings in Google Ads.
-  4. Click "Upload to Google Ads"
+  4. Optionally, turn on brand guidelines by filling in both Business Name and Logo (a Drive, Cloud Storage or web link to a square image). The business name and logo are then set on the campaign, and its asset groups don't need their own. Leave both blank to keep brand guidelines off. **Brand guidelines can't be turned off once a campaign has them.**
+  5. Click "Upload to Google Ads"
 
-  Note: The NewCampaigns columns are A–L for the campaign settings, M NewCustomerAcquisition, N Business Name, O Logo (both reserved for brand guidelines) and P Error Message. Sheets made before this change have Error Message in column M: move it to P.
+  Note: The NewCampaigns columns are A–L for the campaign settings, M NewCustomerAcquisition, N Business Name, O Logo and P Error Message. Sheets made before this change have Error Message in column M: move it to P.
 
 **New Asset Groups (NewAssetGroup tab)**:
  1. Select the account and campaign.
