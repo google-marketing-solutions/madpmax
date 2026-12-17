@@ -20,7 +20,7 @@ from unittest.mock import patch
 from pubsub import PubSub
 
 _SHEET_RANGE_ARGS: Final[dict] = dict(
-    new_campaigns_arg="NewCampaigns!A6:L",
+    new_campaigns_arg="NewCampaigns!A6:O",
     campaigns_arg="CampaignList!A6:D",
     new_asset_groups_arg="NewAssetGroups!A6:AU",
     asset_group_arg="AssetGroupList!A6:F",

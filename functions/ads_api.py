@@ -737,6 +737,71 @@ class AdService:
       return bool(row.campaign.brand_guidelines_enabled)
     raise ValueError(f"Campaign {campaign_id} wasn't found in Google Ads.")
 
+  def retrieve_new_customer_goal(self, customer_id: str) -> str | None:
+    """Returns the account's new customer acquisition goal, if it has one.
+
+    Args:
+      customer_id: Google ads customer id.
+
+    Returns:
+      Resource name of the goal, or None if the account has no such goal.
+
+    Raises:
+      errors.GoogleAdsException: If the search fails.
+    """
+    query = """
+        SELECT goal.resource_name
+        FROM goal
+        WHERE goal.goal_type = 'NEW_CUSTOMER_ACQUISITION'"""
+    rows = self._google_ads_client.get_service("GoogleAdsService").search(
+        customer_id=customer_id, query=query
+    )
+    for row in rows:
+      return row.goal.resource_name
+    return None
+
+  def link_new_customer_goal(
+      self,
+      customer_id: str,
+      campaign_resource_name: str,
+      goal_resource_name: str,
+      target_option: str,
+  ) -> None:
+    """Links a campaign to the account's new customer acquisition goal.
+
+    A request that Google Ads rejects for a temporary reason is sent again (see
+    _call_with_retry).
+
+    Args:
+      customer_id: Google ads customer id.
+      campaign_resource_name: Resource name of the campaign.
+      goal_resource_name: Resource name of the new customer acquisition goal.
+      target_option: Name of a CustomerLifecycleOptimizationMode value:
+        TARGET_ALL (bid higher for new customers) or TARGET_SPECIFIC (only bid
+        for new customers).
+
+    Raises:
+      errors.GoogleAdsException: If Google Ads rejects the link.
+    """
+    operation = self._google_ads_client.get_type("CampaignGoalConfigOperation")
+    goal_config = operation.create
+    goal_config.campaign = campaign_resource_name
+    goal_config.goal = goal_resource_name
+    goal_config.campaign_new_customer_acquisition_settings.target_option = (
+        getattr(
+            self._google_ads_client.enums.CustomerLifecycleOptimizationModeEnum,
+            target_option,
+        )
+    )
+    goal_config_service = self._google_ads_client.get_service(
+        "CampaignGoalConfigService"
+    )
+    _call_with_retry(
+        lambda: goal_config_service.mutate_campaign_goal_configs(
+            customer_id=customer_id, operations=[operation]
+        )
+    )
+
   def retrieve_all_campaigns(self, customer_id: str) -> ApiResponse:
     """Retrieve all active pMax campaigns from Google Ads.
 

@@ -24,6 +24,8 @@ from unittest import mock
 import campaign_creation
 import data_references
 from google.ads.googleads import client
+from google.ads.googleads import errors
+from google.ads.googleads.v26.errors.types import errors as error_types
 from google.auth import credentials
 import main
 
@@ -49,6 +51,8 @@ def _make_row(
     target_cpa: str = "5",
     start_date: str = "2026-12-01",
     end_date: str = "2026-12-31",
+    bidding_strategy: str = "MaximizeConversions",
+    new_customer_acquisition: str | None = None,
 ) -> list[str]:
   """Returns a valid NewCampaigns row (columns A to L) with the given values.
 
@@ -59,21 +63,28 @@ def _make_row(
     target_cpa: Value of the Target CPA column.
     start_date: Value of the Start Date column.
     end_date: Value of the End Date column.
+    bidding_strategy: Value of the Bidding Strategy column.
+    new_customer_acquisition: Value of the NewCustomerAcquisition column (M).
+      None leaves the row at column L, like the Sheets API does for blank
+      cells at the end of a row.
   """
-  return [
+  row = [
       upload_status,
       customer_name,
       campaign_name,
       "10",
       "STANDARD",
       data_references.ApiStatus.paused,
-      "MaximizeConversions",
+      bidding_strategy,
       "",
       target_cpa,
       start_date,
       end_date,
       data_references.EuPoliticalAds.no,
   ]
+  if new_customer_acquisition is not None:
+    row.append(new_customer_acquisition)
+  return row
 
 
 class CampaignServiceTest(unittest.TestCase):
@@ -320,6 +331,168 @@ class CampaignRowTest(unittest.TestCase):
     self.assertEqual([args[3] for args in processed], [3, 4])
     self.assertEqual(processed[0][2], "")
     self.assertIn("EU political ads should be", processed[1][2])
+
+
+_NewCustomer = data_references.NewCustomerAcquisition
+_CAMPAIGN = f"customers/{_CUSTOMER_ID}/campaigns/5"
+_GOAL = f"customers/{_CUSTOMER_ID}/goals/7"
+
+
+class NewCustomerGoalTest(unittest.TestCase):
+
+  def setUp(self):
+    super().setUp()
+    self.sheet_service = mock.Mock()
+    self.sheet_service.get_sheet_values.return_value = [
+        [_ACCOUNT_NAME, _CUSTOMER_ID]
+    ]
+    self.ads_service = mock.Mock()
+    response = mock.Mock()
+    response.mutate_operation_responses = [
+        mock.Mock(),
+        mock.Mock(**{"campaign_result.resource_name": _CAMPAIGN}),
+    ]
+    self.ads_service.bulk_mutate.return_value = (response, None)
+    self.ads_service.retrieve_new_customer_goal.return_value = _GOAL
+    self.campaign_service = campaign_creation.CampaignService(
+        self.ads_service, self.sheet_service, _make_ads_client()
+    )
+
+  def _check(self, value: str, bidding_strategy: str = "MaximizeConversions"):
+    row = _make_row(
+        bidding_strategy=bidding_strategy, new_customer_acquisition=value
+    )
+    return self.campaign_service.process_campaign_data_and_create_campaigns(row)
+
+  def _row_status(self) -> tuple[str, str]:
+    """Returns the (status, message) last written to the NewCampaigns row."""
+    kwargs = self.sheet_service.variable_update_sheet_status.call_args.kwargs
+    args = self.sheet_service.variable_update_sheet_status.call_args.args
+    self.assertEqual(
+        kwargs["message_col_id"], data_references.NewCampaigns.error_message
+    )
+    return args[3], kwargs["error_message"]
+
+  def test_maps_each_value_to_the_google_ads_target_option(self):
+    for value, expected in (
+        ("", None),
+        ("TARGET_ALL_EQUALLY", None),
+        ("BID_HIGHER_FOR_NEW_CUSTOMER", "TARGET_ALL"),
+        ("TARGET_NEW_CUSTOMER", "TARGET_SPECIFIC"),
+        (" target new customer ", "TARGET_SPECIFIC"),
+    ):
+      with self.subTest(value=value):
+        result = self._check(value, "MaximizeConversionValue")
+
+        self.assertEqual(result["error_log"], "")
+        self.assertEqual(result["new_customer_target_option"], expected)
+
+  def test_new_customers_only_works_with_maximize_conversions(self):
+    result = self._check(_NewCustomer.target_new_customer)
+
+    self.assertEqual(result["error_log"], "")
+    self.assertEqual(result["new_customer_target_option"], "TARGET_SPECIFIC")
+
+  def test_rejects_an_unknown_value_before_sending_anything(self):
+    result = self._check("NEW_ONLY")
+
+    self.assertIsNone(result["operations"])
+    self.assertIn(
+        "NewCustomerAcquisition 'NEW_ONLY' isn't valid", result["error_log"]
+    )
+
+  def test_bid_higher_needs_maximize_conversion_value(self):
+    result = self._check(_NewCustomer.bid_higher_for_new_customer)
+
+    self.assertIsNone(result["operations"])
+    self.assertEqual(
+        result["error_log"],
+        "BID_HIGHER_FOR_NEW_CUSTOMER needs the MaximizeConversionValue bidding"
+        " strategy.",
+    )
+
+  def test_links_the_new_campaign_to_the_account_goal(self):
+    self.campaign_service.process_campaign_input_sheet(
+        [_make_row(new_customer_acquisition=_NewCustomer.target_new_customer)]
+    )
+
+    self.ads_service.link_new_customer_goal.assert_called_once_with(
+        _CUSTOMER_ID, _CAMPAIGN, _GOAL, "TARGET_SPECIFIC"
+    )
+    self.assertEqual(
+        self._row_status(), (data_references.RowStatus.uploaded, "")
+    )
+
+  def test_no_account_goal_gives_an_uploaded_row_with_a_note(self):
+    self.ads_service.retrieve_new_customer_goal.return_value = None
+
+    self.campaign_service.process_campaign_input_sheet(
+        [_make_row(new_customer_acquisition=_NewCustomer.target_new_customer)]
+    )
+
+    self.ads_service.link_new_customer_goal.assert_not_called()
+    status, message = self._row_status()
+    self.assertEqual(status, data_references.RowStatus.uploaded)
+    self.assertIn("has no customer acquisition goal", message)
+
+  def test_a_rejected_link_gives_an_uploaded_row_with_the_reason(self):
+    failure = error_types.GoogleAdsFailure(
+        errors=[error_types.GoogleAdsError(message="Goal can't be used.")]
+    )
+    self.ads_service.link_new_customer_goal.side_effect = (
+        errors.GoogleAdsException(None, None, failure, "request-1")
+    )
+
+    self.campaign_service.process_campaign_input_sheet(
+        [_make_row(new_customer_acquisition=_NewCustomer.target_new_customer)]
+    )
+
+    status, message = self._row_status()
+    self.assertEqual(status, data_references.RowStatus.uploaded)
+    self.assertIn("Google Ads said: Goal can't be used.", message)
+
+  def test_an_unexpected_goal_error_still_marks_the_row_uploaded(self):
+    self.ads_service.retrieve_new_customer_goal.side_effect = RuntimeError()
+
+    self.campaign_service.process_campaign_input_sheet(
+        [_make_row(new_customer_acquisition=_NewCustomer.target_new_customer)]
+    )
+
+    status, message = self._row_status()
+    self.assertEqual(status, data_references.RowStatus.uploaded)
+    self.assertIn("unexpected error", message)
+
+  def test_looks_up_the_account_goal_once_per_account(self):
+    row = _make_row(new_customer_acquisition=_NewCustomer.target_new_customer)
+
+    self.campaign_service.process_campaign_input_sheet([row, list(row)])
+
+    self.ads_service.retrieve_new_customer_goal.assert_called_once_with(
+        _CUSTOMER_ID
+    )
+    self.assertEqual(self.ads_service.link_new_customer_goal.call_count, 2)
+
+  def test_failed_campaign_gets_an_error_and_no_goal(self):
+    self.ads_service.bulk_mutate.return_value = (None, "Campaign failed.")
+
+    self.campaign_service.process_campaign_input_sheet(
+        [_make_row(new_customer_acquisition=_NewCustomer.target_new_customer)]
+    )
+
+    self.ads_service.retrieve_new_customer_goal.assert_not_called()
+    self.assertEqual(
+        self._row_status(),
+        (data_references.RowStatus.error, "Campaign failed."),
+    )
+
+  def test_rows_without_a_goal_send_no_goal_request(self):
+    self.campaign_service.process_campaign_input_sheet(
+        [_make_row(new_customer_acquisition=_NewCustomer.target_all_equally)]
+    )
+
+    self.ads_service.bulk_mutate.assert_called_once()
+    self.ads_service.retrieve_new_customer_goal.assert_not_called()
+    self.ads_service.link_new_customer_goal.assert_not_called()
 
 
 if __name__ == "__main__":

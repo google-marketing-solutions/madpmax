@@ -17,13 +17,16 @@ import unittest
 from unittest import mock
 
 import ads_api
+from google.ads.googleads import client
 from google.ads.googleads import errors
 from google.ads.googleads.v26.errors.types import campaign_error
 from google.ads.googleads.v26.errors.types import database_error
 from google.ads.googleads.v26.errors.types import errors as error_types
 from google.ads.googleads.v26.errors.types import internal_error
 from google.ads.googleads.v26.errors.types import quota_error
+from google.auth import credentials
 import grpc
+import main
 
 _CONCURRENT_MODIFICATION = error_types.ErrorCode(
     database_error=database_error.DatabaseErrorEnum.DatabaseError.CONCURRENT_MODIFICATION
@@ -82,6 +85,83 @@ class BrandGuidelinesLookupTest(unittest.TestCase):
 
     with self.assertRaisesRegex(ValueError, "wasn't found in Google Ads"):
       self.ad_service.is_brand_guidelines_enabled("123", "456")
+
+
+class NewCustomerGoalTest(unittest.TestCase):
+
+  def setUp(self):
+    super().setUp()
+    # A real client builds real v26 request protos; only the services are fake.
+    self.ads_client = client.GoogleAdsClient(
+        credentials=credentials.AnonymousCredentials(),
+        version=main._API_VERSIONAPI_VERSION,  # pylint: disable=protected-access
+        use_proto_plus=True,
+    )
+    self.service = mock.Mock()
+    patcher = mock.patch.object(
+        self.ads_client, "get_service", return_value=self.service
+    )
+    patcher.start()
+    self.addCleanup(patcher.stop)
+    self.ad_service = ads_api.AdService(self.ads_client)
+
+  def test_returns_the_account_goal(self):
+    row = mock.Mock()
+    row.goal.resource_name = "customers/123/goals/7"
+    self.service.search.return_value = [row]
+
+    self.assertEqual(
+        self.ad_service.retrieve_new_customer_goal("123"),
+        "customers/123/goals/7",
+    )
+    query = self.service.search.call_args.kwargs["query"]
+    self.assertIn("goal.goal_type = 'NEW_CUSTOMER_ACQUISITION'", query)
+    self.assertEqual(self.service.search.call_args.kwargs["customer_id"], "123")
+
+  def test_returns_none_without_an_account_goal(self):
+    self.service.search.return_value = []
+
+    self.assertIsNone(self.ad_service.retrieve_new_customer_goal("123"))
+
+  def test_links_the_campaign_with_the_target_option(self):
+    modes = self.ads_client.enums.CustomerLifecycleOptimizationModeEnum
+    for target_option, expected in (
+        ("TARGET_ALL", modes.TARGET_ALL),
+        ("TARGET_SPECIFIC", modes.TARGET_SPECIFIC),
+    ):
+      with self.subTest(target_option=target_option):
+        self.ad_service.link_new_customer_goal(
+            "123",
+            "customers/123/campaigns/5",
+            "customers/123/goals/7",
+            target_option,
+        )
+
+        kwargs = self.service.mutate_campaign_goal_configs.call_args.kwargs
+        self.assertEqual(kwargs["customer_id"], "123")
+        goal_config = kwargs["operations"][0].create
+        self.assertEqual(goal_config.campaign, "customers/123/campaigns/5")
+        self.assertEqual(goal_config.goal, "customers/123/goals/7")
+        self.assertEqual(
+            goal_config.campaign_new_customer_acquisition_settings.target_option,
+            expected,
+        )
+
+  @mock.patch.object(ads_api.time, "sleep", autospec=True)
+  def test_sends_the_link_again_after_a_temporary_rejection(self, _):
+    self.service.mutate_campaign_goal_configs.side_effect = [
+        _rejection(_CONCURRENT_MODIFICATION),
+        mock.Mock(),
+    ]
+
+    self.ad_service.link_new_customer_goal(
+        "123",
+        "customers/123/campaigns/5",
+        "customers/123/goals/7",
+        "TARGET_ALL",
+    )
+
+    self.assertEqual(self.service.mutate_campaign_goal_configs.call_count, 2)
 
 
 @mock.patch.object(ads_api.time, "sleep", autospec=True)

@@ -21,6 +21,7 @@ from absl import logging
 import ads_api
 import data_references
 from google.ads.googleads import client
+from google.ads.googleads import errors
 from sheet_api import SheetsService
 import utils
 
@@ -28,9 +29,28 @@ import utils
 _CUSTOMER_ID: str = "customer_id"
 _OPERATIONS: str = "operations"
 _ERROR_LOG: str = "error_log"
+_NEW_CUSTOMER_TARGET: str = "new_customer_target_option"
 _DATE_FORMAT: str = "%Y-%m-%d"
-# Columns A to L of a NewCampaigns row hold the campaign settings.
-_INPUT_COLUMNS: int = data_references.NewCampaigns.eu_political_ads + 1
+# Columns A to O of a NewCampaigns row hold the campaign settings.
+_INPUT_COLUMNS: int = data_references.NewCampaigns.logo + 1
+# Index of the campaign operation in the operations sent for one row.
+_CAMPAIGN_OPERATION_INDEX: int = 1
+
+_NewCustomer = data_references.NewCustomerAcquisition
+# NewCustomerAcquisition Sheet value -> target option of the campaign's link to
+# the account's new customer acquisition goal in Google Ads API v26
+# (CustomerLifecycleOptimizationMode). None means the campaign gets no link,
+# which is how Google Ads treats new and existing customers the same.
+_NEW_CUSTOMER_TARGET_OPTIONS: Mapping[str, str | None] = {
+    _NewCustomer.target_all_equally: None,
+    _NewCustomer.bid_higher_for_new_customer: "TARGET_ALL",
+    _NewCustomer.target_new_customer: "TARGET_SPECIFIC",
+}
+_NO_GOAL_NOTE: str = (
+    "Campaign created without the new-customer goal: this account has no"
+    " customer acquisition goal in Google Ads. Set one up in Google Ads, then"
+    " turn it on in the campaign settings."
+)
 
 
 def _pad_row(row: Sequence[str]) -> list[str]:
@@ -75,6 +95,48 @@ def _parse_optional_date(value: str, column_name: str) -> datetime.date | None:
     ) from e
 
 
+def _parse_new_customer_target_option(
+    value: str, bidding_strategy: str
+) -> str | None:
+  """Returns the Google Ads target option for a NewCustomerAcquisition value.
+
+  Args:
+    value: NewCustomerAcquisition cell. Case and spaces don't matter, and blank
+      means TARGET_ALL_EQUALLY.
+    bidding_strategy: Bidding Strategy cell of the same row.
+
+  Returns:
+    TARGET_ALL or TARGET_SPECIFIC, or None if the campaign gets no
+    new-customer goal.
+
+  Raises:
+    ValueError: If value isn't one of the allowed values, or if bidding higher
+      for new customers is asked for without the MaximizeConversionValue
+      bidding strategy.
+  """
+  mode = (
+      value.strip().upper().replace(" ", "_") or _NewCustomer.target_all_equally
+  )
+  if mode not in _NEW_CUSTOMER_TARGET_OPTIONS:
+    raise ValueError(
+        f"NewCustomerAcquisition '{value}' isn't valid. Use"
+        f" {_NewCustomer.target_all_equally},"
+        f" {_NewCustomer.bid_higher_for_new_customer} or"
+        f" {_NewCustomer.target_new_customer}, or leave it blank."
+    )
+  if (
+      mode == _NewCustomer.bid_higher_for_new_customer
+      and bidding_strategy != "MaximizeConversionValue"
+  ):
+    # Bidding higher means adding value for new customers, so Google Ads needs
+    # a value-based bidding strategy.
+    raise ValueError(
+        f"{_NewCustomer.bid_higher_for_new_customer} needs the"
+        " MaximizeConversionValue bidding strategy."
+    )
+  return _NEW_CUSTOMER_TARGET_OPTIONS[mode]
+
+
 class CampaignService:
   """Class for Campaign Creation.
 
@@ -108,6 +170,8 @@ class CampaignService:
     self._google_ads_client = google_ads_client
     self.budget_temporary_id = -2000
     self.performance_max_campaign_temporary_id = -100
+    # New customer acquisition goal of each account, looked up once per run.
+    self._new_customer_goals: dict[str, str | None] = {}
 
   def process_campaign_input_sheet(
       self, new_campaign_data: list[list[str]]
@@ -141,15 +205,103 @@ class CampaignService:
       if not uploaded and has_name:
         result = self.process_campaign_data_and_create_campaigns(row)
         if result:
-          utils.process_operations_and_errors(
-              result[_CUSTOMER_ID],
-              result[_OPERATIONS],
-              result[_ERROR_LOG],
-              row_num,
-              self.sheet_service,
-              self.google_ads_service,
-              data_references.SheetNames.new_campaigns,
-          )
+          self._upload_campaign(result, row_num)
+
+  def _upload_campaign(
+      self, result: Mapping[str, str | None], row_num: int
+  ) -> None:
+    """Sends one row's campaign to Google Ads and writes the row status.
+
+    Rows without a new-customer goal go through the shared upload flow. For the
+    others, the goal is linked right after the campaign is created. If that
+    fails, the row is still UPLOADED, with a note: ERROR rows are sent again on
+    the next Upload, which would create the campaign a second time.
+
+    Args:
+      result: Output of process_campaign_data_and_create_campaigns.
+      row_num: Index of the row among the data rows.
+    """
+    target_option = result.get(_NEW_CUSTOMER_TARGET)
+    if result[_ERROR_LOG] or not target_option:
+      utils.process_operations_and_errors(
+          result[_CUSTOMER_ID],
+          result[_OPERATIONS],
+          result[_ERROR_LOG],
+          row_num,
+          self.sheet_service,
+          self.google_ads_service,
+          data_references.SheetNames.new_campaigns,
+      )
+      return
+
+    customer_id = result[_CUSTOMER_ID]
+    response, error_message = self.google_ads_service.bulk_mutate(
+        result[_OPERATIONS], customer_id
+    )
+    note = ""
+    if response:
+      campaign_resource_name = response.mutate_operation_responses[
+          _CAMPAIGN_OPERATION_INDEX
+      ].campaign_result.resource_name
+      note = self._set_new_customer_goal(
+          customer_id, campaign_resource_name, target_option
+      )
+    utils.process_api_response_and_errors(
+        response,
+        error_message,
+        row_num,
+        self.sheet_service.get_sheet_id(
+            data_references.SheetNames.new_campaigns
+        ),
+        data_references.SheetNames.new_campaigns,
+        self.sheet_service,
+        success_message=note,
+    )
+
+  def _set_new_customer_goal(
+      self, customer_id: str, campaign_resource_name: str, target_option: str
+  ) -> str:
+    """Links a new campaign to the account's new customer acquisition goal.
+
+    Args:
+      customer_id: Google ads customer id.
+      campaign_resource_name: Resource name of the campaign just created.
+      target_option: TARGET_ALL or TARGET_SPECIFIC.
+
+    Returns:
+      A note for the row if the goal couldn't be set, or "" if it was set.
+    """
+    try:
+      if customer_id not in self._new_customer_goals:
+        self._new_customer_goals[customer_id] = (
+            self.google_ads_service.retrieve_new_customer_goal(customer_id)
+        )
+      goal_resource_name = self._new_customer_goals[customer_id]
+      if not goal_resource_name:
+        return _NO_GOAL_NOTE
+      self.google_ads_service.link_new_customer_goal(
+          customer_id, campaign_resource_name, goal_resource_name, target_option
+      )
+    except errors.GoogleAdsException as ex:
+      details = " ".join(error.message for error in ex.failure.errors)
+      logging.error(
+          'Request with ID "%s" to set the new-customer goal failed: %s',
+          ex.request_id,
+          details,
+      )
+      return (
+          "Campaign created without the new-customer goal. Google Ads said:"
+          f" {details} Turn it on in the campaign settings in Google Ads."
+      )
+    except Exception:
+      # Deliberately broad: the campaign already exists, so the row must still
+      # be marked UPLOADED, whatever went wrong with the goal.
+      logging.exception("Setting the new-customer goal failed.")
+      return (
+          "Campaign created without the new-customer goal because of an"
+          " unexpected error. Turn it on in the campaign settings in Google Ads."
+      )
+    return ""
 
   def process_campaign_data_and_create_campaigns(
       self, campaign_data: list[str]
@@ -215,12 +367,25 @@ class CampaignService:
     except ValueError as e:
       campaign_error = str(e)
 
-    error_message = "\n".join(x for x in [budget_error, campaign_error] if x)
+    new_customer_error = None
+    new_customer_target_option = None
+    try:
+      new_customer_target_option = _parse_new_customer_target_option(
+          campaign_data[data_references.NewCampaigns.new_customer_acquisition],
+          campaign_data[data_references.NewCampaigns.bidding_strategy],
+      )
+    except ValueError as e:
+      new_customer_error = str(e)
+
+    error_message = "\n".join(
+        x for x in [budget_error, campaign_error, new_customer_error] if x
+    )
 
     result = {
         _CUSTOMER_ID: customer_id,
         _OPERATIONS: (budget_operation, campaign_operation),
         _ERROR_LOG: error_message,
+        _NEW_CUSTOMER_TARGET: new_customer_target_option,
     }
 
     if error_message:

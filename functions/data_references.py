@@ -98,7 +98,7 @@ class SheetRanges:
   """
   customers: str = "A6:B"
   campaigns: str = "A6:D"
-  new_campaigns: str = "A6:L"
+  new_campaigns: str = "A6:O"
   asset_groups: str = "A6:F"
   new_asset_groups: str = "A6:AU"
   sitelinks: str = "A6:J"
@@ -126,8 +126,15 @@ class NewCampaigns:
     campaign_target_cpa: Column reference with the target cpa goal.
     campaign_start_date: Column reference with the start date of the campaign.
     campaign_end_date: Column reference with the end date of the campaign.
+    eu_political_ads: Column reference with the EU political ads declaration.
+    new_customer_acquisition: Column reference with the optional new-customer
+      goal mode (see NewCustomerAcquisition).
+    business_name: Column reference with the optional business name for
+      brand guidelines.
+    logo: Column reference with the optional logo link for brand guidelines.
     error_message: Column reference with the error message.
   """
+
   campaign_upload_status: int = 0
   customer_name: int = 1
   campaign_name: int = 2
@@ -140,7 +147,10 @@ class NewCampaigns:
   campaign_start_date: int = 9
   campaign_end_date: int = 10
   eu_political_ads: int = 11
-  error_message: int = 12
+  new_customer_acquisition: int = 12
+  business_name: int = 13
+  logo: int = 14
+  error_message: int = 15
 
 
 @dataclasses.dataclass(frozen=True)
@@ -226,6 +236,29 @@ class EuPoliticalAds:
 
 
 @dataclasses.dataclass(frozen=True)
+class NewCustomerAcquisition:
+  """Values of the NewCustomerAcquisition column on the NewCampaigns sheet.
+
+  The Sheet keeps these names because they say what each mode does. Google Ads
+  API v26 sets the mode as the target option of the campaign's link to the
+  account's new customer acquisition goal, where TARGET_ALL means "bid higher
+  for new customers" (not "all customers equally").
+
+  Atrributes:
+    target_all_equally: No new-customer goal on the campaign (the default, also
+      used when the cell is blank).
+    bid_higher_for_new_customer: Bid higher for new customers than for existing
+      customers. Google Ads target option TARGET_ALL.
+    target_new_customer: Only bid for new customers. Google Ads target option
+      TARGET_SPECIFIC.
+  """
+
+  target_all_equally: str = "TARGET_ALL_EQUALLY"
+  bid_higher_for_new_customer: str = "BID_HIGHER_FOR_NEW_CUSTOMER"
+  target_new_customer: str = "TARGET_NEW_CUSTOMER"
+
+
+@dataclasses.dataclass(frozen=True)
 class Assets:
   """Map for the columns of Assets sheet.
 
@@ -249,6 +282,7 @@ class Assets:
     error_message: Column reference with the error message.
     asset_group_asset: Column reference with the asset group asset.
   """
+
   status: int = 0
   delete_asset: int = 1
   customer_name: int = 2
