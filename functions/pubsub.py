@@ -79,7 +79,10 @@ class PubSub:
   @cached_property
   def campaign_service(self):
     return campaign_creation.CampaignService(
-        self.google_ads_service, self.sheet_service, self.google_ads_client
+        self.google_ads_service,
+        self.sheet_service,
+        self.google_ads_client,
+        self.asset_service,
     )
 
   @cached_property

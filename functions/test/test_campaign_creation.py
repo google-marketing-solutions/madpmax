@@ -21,6 +21,7 @@ instead of in production. No request is sent.
 import unittest
 from unittest import mock
 
+import asset_creation
 import campaign_creation
 import data_references
 from google.ads.googleads import client
@@ -53,6 +54,8 @@ def _make_row(
     end_date: str = "2026-12-31",
     bidding_strategy: str = "MaximizeConversions",
     new_customer_acquisition: str | None = None,
+    business_name: str | None = None,
+    logo: str | None = None,
 ) -> list[str]:
   """Returns a valid NewCampaigns row (columns A to L) with the given values.
 
@@ -67,6 +70,8 @@ def _make_row(
     new_customer_acquisition: Value of the NewCustomerAcquisition column (M).
       None leaves the row at column L, like the Sheets API does for blank
       cells at the end of a row.
+    business_name: Value of the Business Name column (N). None leaves it out.
+    logo: Value of the Logo column (O). None leaves it out.
   """
   row = [
       upload_status,
@@ -82,8 +87,10 @@ def _make_row(
       end_date,
       data_references.EuPoliticalAds.no,
   ]
-  if new_customer_acquisition is not None:
-    row.append(new_customer_acquisition)
+  if (new_customer_acquisition, business_name, logo) != (None, None, None):
+    row.append(new_customer_acquisition or "")
+  if business_name is not None or logo is not None:
+    row.extend([business_name or "", logo or ""])
   return row
 
 
@@ -493,6 +500,112 @@ class NewCustomerGoalTest(unittest.TestCase):
     self.ads_service.bulk_mutate.assert_called_once()
     self.ads_service.retrieve_new_customer_goal.assert_not_called()
     self.ads_service.link_new_customer_goal.assert_not_called()
+
+
+_LOGO_URL = "https://example.com/logo.png"
+
+
+class BrandGuidelinesTest(unittest.TestCase):
+
+  def setUp(self):
+    super().setUp()
+    sheet_service = mock.Mock()
+    sheet_service.get_sheet_values.return_value = [
+        [_ACCOUNT_NAME, _CUSTOMER_ID]
+    ]
+    ads_client = _make_ads_client()
+    self.drive_service = mock.Mock()
+    self.drive_service.download_asset_content.return_value = b"logo bytes"
+    # A real AssetService builds real v26 asset operations; only the download
+    # is fake.
+    asset_service = asset_creation.AssetService(
+        ads_client, mock.Mock(), sheet_service, self.drive_service
+    )
+    self.campaign_service = campaign_creation.CampaignService(
+        mock.Mock(), sheet_service, ads_client, asset_service
+    )
+    self.field_types = ads_client.enums.AssetFieldTypeEnum
+
+  def _process(self, **row_values):
+    return self.campaign_service.process_campaign_data_and_create_campaigns(
+        _make_row(**row_values)
+    )
+
+  def test_business_name_and_logo_turn_on_brand_guidelines(self):
+    result = self._process(business_name="Test Shop", logo=_LOGO_URL)
+
+    self.assertEqual(result["error_log"], "")
+    budget, campaign, name, logo, name_link, logo_link = result["operations"]
+    self.assertTrue(budget.campaign_budget_operation.create.resource_name)
+    created = campaign.campaign_operation.create
+    self.assertTrue(created.brand_guidelines_enabled)
+    self.assertEqual(name.asset_operation.create.text_asset.text, "Test Shop")
+    self.assertEqual(
+        logo.asset_operation.create.image_asset.data, b"logo bytes"
+    )
+    self.drive_service.download_asset_content.assert_called_once_with(_LOGO_URL)
+    for link, asset, field_type in (
+        (name_link, name, self.field_types.BUSINESS_NAME),
+        (logo_link, logo, self.field_types.LOGO),
+    ):
+      campaign_asset = link.campaign_asset_operation.create
+      self.assertEqual(campaign_asset.campaign, created.resource_name)
+      self.assertEqual(
+          campaign_asset.asset, asset.asset_operation.create.resource_name
+      )
+      self.assertEqual(campaign_asset.field_type, field_type)
+
+  def test_both_blank_keeps_brand_guidelines_off(self):
+    for row_values in ({}, {"business_name": " ", "logo": ""}):
+      with self.subTest(row_values=row_values):
+        result = self._process(**row_values)
+
+        self.assertEqual(result["error_log"], "")
+        self.assertEqual(len(result["operations"]), 2)
+        self.assertFalse(
+            result["operations"][
+                1
+            ].campaign_operation.create.brand_guidelines_enabled
+        )
+    self.drive_service.download_asset_content.assert_not_called()
+
+  def test_only_one_of_business_name_and_logo_is_an_error(self):
+    for row_values in (
+        {"business_name": "Test Shop"},
+        {"logo": _LOGO_URL},
+    ):
+      with self.subTest(row_values=row_values):
+        result = self._process(**row_values)
+
+        self.assertIsNone(result["operations"])
+        self.assertEqual(
+            result["error_log"],
+            "Fill in both Business Name and Logo to turn on brand guidelines,"
+            " or leave both blank.",
+        )
+    self.drive_service.download_asset_content.assert_not_called()
+
+  def test_a_logo_that_cannot_be_read_is_a_row_error(self):
+    self.drive_service.download_asset_content.side_effect = ValueError(
+        "gs://bucket/logo.png wasn't found."
+    )
+
+    result = self._process(
+        business_name="Test Shop", logo="gs://bucket/logo.png"
+    )
+
+    self.assertIsNone(result["operations"])
+    self.assertEqual(
+        result["error_log"], "Logo: gs://bucket/logo.png wasn't found."
+    )
+
+  def test_a_logo_that_is_not_a_link_is_a_row_error(self):
+    result = self._process(business_name="Test Shop", logo="logo.png")
+
+    self.assertIsNone(result["operations"])
+    self.assertIn(
+        "Logo: Asset URL logo.png is not a valid URL", result["error_log"]
+    )
 
 
 if __name__ == "__main__":
