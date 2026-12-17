@@ -21,7 +21,7 @@ from pubsub import PubSub
 
 _SHEET_RANGE_ARGS: Final[dict] = dict(
     new_campaigns_arg="NewCampaigns!A6:O",
-    campaigns_arg="CampaignList!A6:D",
+    campaigns_arg="CampaignList!A6:E",
     new_asset_groups_arg="NewAssetGroups!A6:AU",
     asset_group_arg="AssetGroupList!A6:F",
     sitelinks_arg="Sitelinks!A6:J",

@@ -805,6 +805,9 @@ class AdService:
   def retrieve_all_campaigns(self, customer_id: str) -> ApiResponse:
     """Retrieve all active pMax campaigns from Google Ads.
 
+    Each row also says whether the campaign has brand guidelines switched on,
+    so the CampaignList tab can show it without another request.
+
     Args:
       customer_id: Google ads customer id.
 
@@ -815,6 +818,7 @@ class AdService:
         SELECT
           campaign.name,
           campaign.id,
+          campaign.brand_guidelines_enabled,
           customer.descriptive_name,
           customer.id
         FROM campaign

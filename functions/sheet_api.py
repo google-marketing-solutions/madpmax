@@ -33,6 +33,20 @@ _DropdownCell: TypeAlias = Mapping[str, str | int | bool | Mapping[str, str]]
 _Thumbnail: TypeAlias = Mapping[str, str | Sequence | Mapping[str, str]]
 
 
+def brand_guidelines_value(enabled: bool) -> str:
+  """Returns the CampaignList Brand Guidelines cell value for a campaign.
+
+  Args:
+    enabled: Whether the campaign has brand guidelines switched on.
+
+  Returns:
+    "Yes" or "No".
+  """
+  if enabled:
+    return data_references.BrandGuidelines.enabled
+  return data_references.BrandGuidelines.disabled
+
+
 class SheetsService:
   """Creates sheets service to read and write sheets.
 
@@ -571,7 +585,7 @@ class SheetsService:
         Exception: If unknown error occurs while updating rows.
     """
     resource = {"majorDimension": "ROWS", "values": [campaign_sheetlist]}
-    sheet_range = "CampaignList!A:D"
+    sheet_range = "CampaignList!A:E"
 
     try:
       self._sheets_service.values().append(
@@ -964,6 +978,7 @@ class SheetsService:
         results, data_references.SheetNames.customers, "!B:B", account_map
     )
 
+    brand_guidelines_by_id = {}
     for row in results:
       customer_id = str(row.customer_client.id)
 
@@ -971,7 +986,11 @@ class SheetsService:
         results = self.google_ads_service.retrieve_all_campaigns(customer_id)
         if results:
           account_map = self.update_sheet_lists(
-              results, data_references.SheetNames.campaigns, "!D:D", account_map
+              results,
+              data_references.SheetNames.campaigns,
+              "!D:D",
+              account_map,
+              brand_guidelines_by_id=brand_guidelines_by_id,
           )
         results = self.google_ads_service.retrieve_all_asset_groups(customer_id)
         if results:
@@ -990,6 +1009,7 @@ class SheetsService:
         if results:
           self.update_sitelink_sheet_output(results, account_map)
 
+    self.update_campaign_brand_guidelines(brand_guidelines_by_id)
     self._set_cell_value(
         "=SORT(UNIQUE({CustomerList!$A$5:$A}))", "DropDownConfig!N3"
     )
@@ -1014,6 +1034,7 @@ class SheetsService:
         str(val[0]) for val in existing_campaigns if val
     }
 
+    brand_guidelines_by_id = {}
     for row in results:
       customer_id = str(row.customer_client.id)
 
@@ -1027,9 +1048,57 @@ class SheetsService:
             "!D:D",
             account_map,
             existing_campaigns_set,
+            brand_guidelines_by_id=brand_guidelines_by_id,
         )
 
+    self.update_campaign_brand_guidelines(brand_guidelines_by_id)
     return account_map
+
+  def update_campaign_brand_guidelines(
+      self, brand_guidelines_by_id: Mapping[str, str]
+  ) -> None:
+    """Updates the Brand Guidelines column for campaigns already in the sheet.
+
+    New rows get the value when they are added. This fixes rows that were
+    added before, or whose setting changed since, in one batched write.
+
+    Args:
+      brand_guidelines_by_id: Campaign id to "Yes" or "No", from Google Ads.
+
+    Raises:
+      errors.HttpError: If the sheet can't be updated.
+    """
+    if not brand_guidelines_by_id:
+      return
+
+    sheet_name = data_references.SheetNames.campaigns
+    # Reads columns D (campaign id) and E (Brand Guidelines) from row 1, so
+    # list index i is sheet row i + 1.
+    sheet_rows = self.get_sheet_values(f"{sheet_name}!D:E")
+    updates = []
+    for index, sheet_row in enumerate(sheet_rows):
+      if index < _SHEET_HEADER_SIZE or not sheet_row:
+        continue
+      value = brand_guidelines_by_id.get(str(sheet_row[0]))
+      current = sheet_row[1] if len(sheet_row) > 1 else ""
+      if value is not None and value != current:
+        updates.append(
+            {
+                "range": f"{sheet_name}!E{index + 1}",
+                "values": [[value]],
+            }
+        )
+
+    if not updates:
+      return
+    try:
+      self._sheets_service.values().batchUpdate(
+          spreadsheetId=self.spread_sheet_id,
+          body={"valueInputOption": "RAW", "data": updates},
+      ).execute()
+    except errors.HttpError as e:
+      logging.error("Unable to update Sheet rows: %s ", str(e))
+      raise e
 
   def refresh_asset_group_list(self) -> None:
     """Update spreadsheet with Asset Group list."""
@@ -1115,6 +1184,7 @@ class SheetsService:
       column: str,
       account_map: Mapping[str, Mapping[str, str]],
       existing_values_set: set[str] = None,
+      brand_guidelines_by_id: MutableMapping[str, str] | None = None,
   ) -> Mapping[str, Mapping[str, str]]:
     """Write exisitng customer list, campaigns, asset groups, assets and sitelinks to spreadsheet.
 
@@ -1125,6 +1195,9 @@ class SheetsService:
       column: String value representation of sheet column, with unique id.
       account_map: Google Ads account map, account ids and names.
       existing_values_set: Optional set of existing IDs to avoid duplicates.
+      brand_guidelines_by_id: Optional map that collects, for the campaign
+        list, each campaign id's Brand Guidelines value ("Yes" or "No"), so
+        rows already in the sheet can be updated afterwards.
     """
     if existing_values_set is None:
       existing_values = self.get_sheet_values(sheet_name + column)
@@ -1143,7 +1216,11 @@ class SheetsService:
         if row.campaign.name not in account_map[row.customer.descriptive_name]:
           account_map[row.customer.descriptive_name][row.campaign.name] = []
         row_item_id = str(row.campaign.id)
-        sheet_range = sheet_name + "!A:D"
+        sheet_range = sheet_name + "!A:E"
+        if brand_guidelines_by_id is not None:
+          brand_guidelines_by_id[row_item_id] = brand_guidelines_value(
+              row.campaign.brand_guidelines_enabled
+          )
       elif sheet_name == data_references.SheetNames.asset_groups:
         if (
             row.asset_group.name
@@ -1204,13 +1281,16 @@ class SheetsService:
       )
       output[data_references.CustomerList.customer_id] = row.customer_client.id
     if sheet_name == data_references.SheetNames.campaigns:
-      output = [None] * (data_references.CampaignList.campaign_id + 1)
+      output = [None] * (data_references.CampaignList.brand_guidelines + 1)
       output[data_references.CampaignList.campaign_name] = row.campaign.name
       output[data_references.CampaignList.campaign_id] = row.campaign.id
       output[data_references.CampaignList.customer_name] = (
           row.customer.descriptive_name
       )
-      output[data_references.CustomerList.customer_id] = row.customer.id
+      output[data_references.CampaignList.customer_id] = row.customer.id
+      output[data_references.CampaignList.brand_guidelines] = (
+          brand_guidelines_value(row.campaign.brand_guidelines_enabled)
+      )
     if sheet_name == data_references.SheetNames.asset_groups:
       output = [None] * (data_references.AssetGroupList.asset_group_id + 1)
       output[data_references.AssetGroupList.asset_group_name] = (

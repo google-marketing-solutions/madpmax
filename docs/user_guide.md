@@ -33,6 +33,7 @@ Follow these steps for each component:
  1. Select the account and campaign.
   Note: Pay attention to the minimum requirements for new asset groups (check column B).
   Note: If the campaign uses brand guidelines, its business name and logos are set on the campaign in Google Ads. Mad PMax then leaves out the Business Name, Logo, More Logos and Landscape Logos columns, and you can leave them blank even if column B says they're missing.
+  Note: To see which campaigns use brand guidelines, check column E (Brand Guidelines, "Yes" or "No") of the CampaignList tab. Refresh fills it in from Google Ads.
  1. Enter the asset group details.
  2. Optionally, add more assets in the same row, so the asset group is complete from the start:
     * Up to 15 headlines, 5 descriptions and 5 long headlines (Headline 4 to 15, Description 3 to 5, Long Headline 2 to 5).
