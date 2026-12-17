@@ -137,6 +137,89 @@ class TestSitelinkCreation(unittest.TestCase):
 
     self.assertEqual(result[_ERROR_LOG_KEY], "Final URL can not be empty.")
 
+  @mock.patch("utils.retrieve_campaign_id")
+  def test_sitelink_data_with_unknown_campaign(self, mock_retrieve_campaign_id):
+    """A campaign that isn't in the CampaignList gives a clear row error."""
+    mock_retrieve_campaign_id.return_value = None
+
+    result = self.sitelink_service.process_sitelink_data_and_create_sitelink(
+        _VALID_SHEET_DATA[0]
+    )
+
+    self.assertEqual(
+        result[_ERROR_LOG_KEY],
+        "Campaign 'Test Campaign 1' in account 'Test Customer 1' isn't in the"
+        " CampaignList. Check the names or run Refresh.",
+    )
+    self.assertIsNone(result[_OPERATIONS_KEY])
+
+  @mock.patch("utils.retrieve_campaign_id")
+  def test_sitelink_data_with_blank_campaign_name(
+      self, mock_retrieve_campaign_id
+  ):
+    """A short row without a campaign name gets errors, not a crash."""
+    result = self.sitelink_service.process_sitelink_data_and_create_sitelink(
+        ["", "", "Test Customer 1"]
+    )
+
+    mock_retrieve_campaign_id.assert_not_called()
+    self.assertIn("Campaign Name can't be empty.", result[_ERROR_LOG_KEY])
+    self.assertIn("Final URL can not be empty.", result[_ERROR_LOG_KEY])
+
+  @mock.patch("utils.retrieve_campaign_id")
+  def test_each_row_gets_its_own_status(self, mock_retrieve_campaign_id):
+    """Bad rows get their own error, good rows upload, blank rows are skipped.
+
+    Errors are written to the Sitelinks status and message columns.
+    """
+    unknown_campaign = list(_VALID_SHEET_DATA[1])
+    missing_url = list(_VALID_SHEET_DATA[0])
+    missing_url[data_references.Sitelinks.final_urls] = ""
+    uploaded = ["UPLOADED"] + list(_VALID_SHEET_DATA[0][1:])
+    rows = [
+        unknown_campaign,
+        [],
+        _VALID_SHEET_DATA[0],
+        ["ERROR", "FALSE", "", "", "", "", "", "", "Old error"],
+        missing_url,
+        uploaded,
+    ]
+    mock_retrieve_campaign_id.side_effect = lambda customer, *_: (
+        None if customer == "Test Customer 2" else ("123456", "56789")
+    )
+    self.sheet_service.get_sheet_id.return_value = "sheet_id"
+    self.google_ads_service.bulk_mutate.return_value = (mock.MagicMock(), None)
+
+    self.sitelink_service.process_sitelink_input_sheet(rows)
+
+    self.google_ads_service.bulk_mutate.assert_called_once()
+    updates = {
+        update.args[0]: update
+        for update in (
+            self.sheet_service.variable_update_sheet_status.call_args_list
+        )
+    }
+    self.assertEqual(sorted(updates), [0, 2, 4])
+    for row in (0, 4):
+      self.assertEqual(
+          updates[row].args[2:4],
+          (
+              data_references.Sitelinks.upload_status,
+              data_references.RowStatus.error,
+          ),
+      )
+      self.assertEqual(
+          updates[row].kwargs["message_col_id"],
+          data_references.Sitelinks.error_message,
+      )
+    self.assertIn(
+        "isn't in the CampaignList", updates[0].kwargs["error_message"]
+    )
+    self.assertEqual(
+        updates[4].kwargs["error_message"], "Final URL can not be empty."
+    )
+    self.assertEqual(updates[2].args[3], data_references.RowStatus.uploaded)
+
   def test_create_sitelink_desciption1(self):
     """Test _create_sitelink method in SitelinkService.
 

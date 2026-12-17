@@ -13,6 +13,7 @@
 # limitations under the License.
 """Provides functionality to create sitelinks."""
 
+from collections.abc import Sequence
 from typing import TypeAlias, Mapping
 from absl import logging
 import ads_api
@@ -34,6 +35,21 @@ _LinkSitelinkOperation: TypeAlias = Mapping[
 _CUSTOMER_ID: str = "customer_id"
 _OPERATIONS: str = "operations"
 _ERROR_LOG: str = "error_log"
+# Columns C to H of a Sitelinks row hold the sitelink settings.
+_FIRST_INPUT_COLUMN: int = data_references.Sitelinks.customer_name
+_INPUT_COLUMNS: int = data_references.Sitelinks.description2 + 1
+
+
+def _pad_row(row: Sequence[str]) -> list[str]:
+  """Adds the blank cells that the Sheets API leaves out at the end of a row."""
+  return list(row) + [""] * (_INPUT_COLUMNS - len(row))
+
+
+def _is_blank(cells: Sequence[str]) -> bool:
+  """Returns True if all the sitelink settings of a padded row are blank."""
+  return not any(
+      str(cell).strip() for cell in cells[_FIRST_INPUT_COLUMN:_INPUT_COLUMNS]
+  )
 
 
 class SitelinkService:
@@ -68,31 +84,33 @@ class SitelinkService:
   ) -> None:
     """Loops through input Lists, and decides on next action.
 
-    Verifies if input list meets the minimum length requirement and if the row
-    has not been uploaded to Google Ads. If conditions are met, the function
-    triggers the Sitelink Creation flow. Results of sitelink creation are
-    processed and output is logged and written to the spreadsheet.
+    Skips blank rows and rows that are already uploaded. Every other row is
+    sent to Google Ads on its own, so a bad row gets its own error and doesn't
+    stop the other rows. Results of sitelink creation are processed and output
+    is logged and written to the spreadsheet.
 
     Args:
       sitelink_data: Input data for creating new sitelinks in array form.
     """
 
     for row_num, row in enumerate(sitelink_data):
-      result = None
-      if (len(row) > data_references.Sitelinks.description2
-          and row[data_references.Sitelinks.upload_status] !=
-          data_references.RowStatus.uploaded):
-        if result := self.process_sitelink_data_and_create_sitelink(
-            row):
-          utils.process_operations_and_errors(
-              result[_CUSTOMER_ID],
-              result[_OPERATIONS],
-              result[_ERROR_LOG],
-              row_num,
-              self._sheet_service,
-              self._google_ads_service,
-              data_references.SheetNames.sitelinks
-          )
+      cells = _pad_row(row)
+      uploaded = (
+          cells[data_references.Sitelinks.upload_status]
+          == data_references.RowStatus.uploaded
+      )
+      if uploaded or _is_blank(cells):
+        continue
+      if result := self.process_sitelink_data_and_create_sitelink(cells):
+        utils.process_operations_and_errors(
+            result[_CUSTOMER_ID],
+            result[_OPERATIONS],
+            result[_ERROR_LOG],
+            row_num,
+            self._sheet_service,
+            self._google_ads_service,
+            data_references.SheetNames.sitelinks,
+        )
 
   def process_sitelink_data_and_create_sitelink(
       self,
@@ -112,10 +130,10 @@ class SitelinkService:
          'error_log': 'Sitelink Data not Complete.'}
 
     """
-    customer_id, campaign_id = utils.retrieve_campaign_id(
-        sitelink_data[data_references.Sitelinks.customer_name],
-        sitelink_data[data_references.Sitelinks.campaign_name],
-        self._sheet_service
+    sitelink_data = _pad_row(sitelink_data)
+    customer_id, campaign_id, campaign_error = self._find_campaign(
+        sitelink_data[data_references.Sitelinks.customer_name].strip(),
+        sitelink_data[data_references.Sitelinks.campaign_name].strip(),
     )
 
     logging.info("Creating Sitelink API Operation")
@@ -128,19 +146,20 @@ class SitelinkService:
     except ValueError as e:
       sitelink_error = str(e)
 
-    logging.info("Creating Campaign Asset API Operation")
     campaign_asset_error = None
     campaign_asset_operation = None
-    try:
-      campaign_asset_operation = self.link_sitelink_to_campaign(
-          customer_id,
-          campaign_id
-      )
-    except ValueError as e:
-      campaign_asset_error = str(e)
+    if not campaign_error:
+      logging.info("Creating Campaign Asset API Operation")
+      try:
+        campaign_asset_operation = self.link_sitelink_to_campaign(
+            customer_id, campaign_id
+        )
+      except ValueError as e:
+        campaign_asset_error = str(e)
 
     error_message = "\n".join(
-        x for x in [sitelink_error, campaign_asset_error] if x)
+        x for x in [campaign_error, sitelink_error, campaign_asset_error] if x
+    )
 
     result = {
         _CUSTOMER_ID: customer_id,
@@ -152,6 +171,35 @@ class SitelinkService:
       result[_OPERATIONS] = None
 
     return result
+
+  def _find_campaign(
+      self, customer_name: str, campaign_name: str
+  ) -> tuple[str | None, str | None, str | None]:
+    """Looks up the account and campaign ids of a row in the CampaignList.
+
+    Args:
+      customer_name: Account name from the row.
+      campaign_name: Campaign name from the row.
+
+    Returns:
+      The customer id, the campaign id and an error message. The ids are None
+      and the message says what to fix if the campaign can't be found.
+    """
+    if not customer_name:
+      return None, None, "Account Name can't be empty."
+    if not campaign_name:
+      return None, None, "Campaign Name can't be empty."
+    ids = utils.retrieve_campaign_id(
+        customer_name, campaign_name, self._sheet_service
+    )
+    if not ids:
+      return (
+          None,
+          None,
+          f"Campaign '{campaign_name}' in account '{customer_name}' isn't in"
+          " the CampaignList. Check the names or run Refresh.",
+      )
+    return ids[0], ids[1], None
 
   def create_sitelink(
       self,

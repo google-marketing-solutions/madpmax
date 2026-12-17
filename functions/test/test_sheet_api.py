@@ -231,6 +231,38 @@ class TestSheetService(unittest.TestCase):
         ]
     )
 
+  def test_variable_update_sheet_status_writes_the_resource_name(self):
+    with mock.patch.object(
+        self.sheet_service, "batch_update_requests", autospec=True
+    ) as batch_update_requests:
+      self.sheet_service.variable_update_sheet_status(
+          0,
+          "sheet_id",
+          data_references.Sitelinks.upload_status,
+          data_references.RowStatus.uploaded,
+          error_message="",
+          message_col_id=data_references.Sitelinks.error_message,
+          resource_name="customers/1/campaignAssets/2~3~SITELINK",
+          resource_col_id=data_references.Sitelinks.sitelink_resource,
+      )
+
+    cells = {
+        request["updateCells"]["start"]["columnIndex"]: request["updateCells"][
+            "rows"
+        ][0]["values"][0]["userEnteredValue"]["stringValue"]
+        for request in batch_update_requests.call_args.args[0]
+    }
+    self.assertEqual(
+        cells,
+        {
+            data_references.Sitelinks.upload_status: "UPLOADED",
+            data_references.Sitelinks.error_message: "",
+            data_references.Sitelinks.sitelink_resource: (
+                "customers/1/campaignAssets/2~3~SITELINK"
+            ),
+        },
+    )
+
   def test_set_values_writes_plain_text(self):
     rows = [["Run ID", "State"], ["run-1", '=HYPERLINK("x")']]
 

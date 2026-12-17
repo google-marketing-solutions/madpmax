@@ -60,13 +60,9 @@ def process_operations_and_errors(
   sheet_id = sheet_service.get_sheet_id(sheet_name)
 
   if error_log:
-    sheet_service.variable_update_sheet_status(
-        row_number,
-        sheet_id,
-        data_references.NewCampaigns.campaign_upload_status,
-        data_references.RowStatus.error,
-        error_log,
-        data_references.NewCampaigns.error_message,
+    # Writes the error to the status and message columns of sheet_name.
+    process_api_response_and_errors(
+        None, error_log, row_number, sheet_id, sheet_name, sheet_service
     )
   elif operations:
     response, error_message = (
@@ -235,7 +231,13 @@ def retrieve_campaign_id(
       f"{data_references.SheetRanges.campaigns}"
   )
   for row in campaign_data:
-    if campaign_name in row and customer_name in row:
+    # Compare the name columns only, so other cells (like the Yes/No Brand
+    # Guidelines value) can't match a campaign or customer name by accident.
+    if (
+        len(row) > data_references.CampaignList.campaign_id
+        and row[data_references.CampaignList.customer_name] == customer_name
+        and row[data_references.CampaignList.campaign_name] == campaign_name
+    ):
       return (
           row[data_references.CampaignList.customer_id],
           row[data_references.CampaignList.campaign_id],
