@@ -72,9 +72,11 @@ function getRunStatus() {
 
 /**
  * Refreshes the Sheet after a run is done: rebuilds the saved list behind the
- * campaign and asset group dropdowns and fills in the Asset Check column.
+ * campaign and asset group dropdowns, fills in the Asset Check column and warns
+ * about Assets rows that a campaign with brand guidelines doesn't accept.
  */
 function refreshAfterRun() {
   updateUploadedValuesIntoProperty();
   checkMinimumAssets(SpreadsheetApp.getActiveSpreadsheet());
+  checkBrandGuidelinesAssets(SpreadsheetApp.getActiveSpreadsheet());
 }

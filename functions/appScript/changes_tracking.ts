@@ -60,12 +60,24 @@ function onEdit(e) {
         numberOfRowsChanged,
         ss.getSheetByName(sheetName)
       );
+      // The business name and logo decide if the campaign uses brand
+      // guidelines, which changes the Asset Check of its asset groups.
+      if (
+        column <= NEW_CAMPAIGNS.CAMPAIGN_NAME + 1 ||
+        (column <= NEW_CAMPAIGNS.LOGO + 1 &&
+          column + numberOfColumnsChanged > NEW_CAMPAIGNS.BUSINESS_NAME + 1)
+      ) {
+        checkMinimumAssets(ss);
+      }
       break;
     case SHEET_NAMES.SITELINKS:
       assetGroupDataValidation(ss, column, row, numRows);
       break;
     case SHEET_NAMES.ASSETS:
       assetDataValidation(ss, column, row, numRows);
+      if (column <= ASSETS.TYPE + 1) {
+        checkBrandGuidelinesAssets(ss, row, numRows);
+      }
       break;
     default:
       break;
@@ -84,6 +96,7 @@ function checkMinimumAssets(spreadSheet) {
     SHEET_NAMES.NEW_ASSET_GROUPS,
   );
   newValues = newAssetGroupsSheet.getDataRange().getValues();
+  const brandCampaigns = getBrandGuidelinesCampaigns(spreadSheet);
 
   let result = {};
 
@@ -112,6 +125,14 @@ function checkMinimumAssets(spreadSheet) {
       if (id < 5) {
         continue;
       }
+      // On a campaign with brand guidelines, the business name and logos
+      // belong to the campaign, so the upload leaves them out.
+      const hasBrandGuidelines = brandCampaigns.has(
+        campaignKey(
+          newValues[id][NEW_ASSET_GROUPS.ACCOUNT_NAME],
+          newValues[id][NEW_ASSET_GROUPS.CAMPAIGN_NAME],
+        ),
+      );
 
       headlineCount = assetCounter(
         headlineCount,
@@ -172,13 +193,15 @@ function checkMinimumAssets(spreadSheet) {
         result[id],
         ASSET_TYPES.DESCRIPTION,
       );
-      result[id] = assetStatus(
-        newValues[id][NEW_ASSET_GROUPS.BUSINESS_NAME],
-        businessCount,
-        REQUIRED_ASSETS.BUSINESS_NAME,
-        result[id],
-        ASSET_TYPES.BUSINESS,
-      );
+      if (!hasBrandGuidelines) {
+        result[id] = assetStatus(
+          newValues[id][NEW_ASSET_GROUPS.BUSINESS_NAME],
+          businessCount,
+          REQUIRED_ASSETS.BUSINESS_NAME,
+          result[id],
+          ASSET_TYPES.BUSINESS,
+        );
+      }
       result[id] = assetStatus(
         newValues[id][NEW_ASSET_GROUPS.MARKETING_IMAGE],
         imageCount,
@@ -193,20 +216,31 @@ function checkMinimumAssets(spreadSheet) {
         result[id],
         ASSET_TYPES.SQUARE_IMAGE,
       );
-      result[id] = assetStatus(
-        newValues[id][NEW_ASSET_GROUPS.LOGO],
-        logoCount,
-        REQUIRED_ASSETS.LOGO,
+      if (!hasBrandGuidelines) {
+        result[id] = assetStatus(
+          newValues[id][NEW_ASSET_GROUPS.LOGO],
+          logoCount,
+          REQUIRED_ASSETS.LOGO,
+          result[id],
+          ASSET_TYPES.LOGO,
+        );
+      }
+      result[id] = maxAssetStatus(
+        newValues[id],
         result[id],
-        ASSET_TYPES.LOGO,
+        hasBrandGuidelines,
       );
-      result[id] = maxAssetStatus(newValues[id], result[id]);
 
       if (!result[id].status) {
         result[id].message =
           'ERROR: Asset requirements are not met:' + result[id].message;
       } else {
         result[id].message = 'SUCCESS';
+      }
+      if (hasBrandGuidelines && hasCampaignBrandAssets(newValues[id])) {
+        result[id].message +=
+          '\nWARNING: This campaign uses brand guidelines, so the business' +
+          ' name and logos in this row will be ignored.';
       }
 
       const outputRow = Number(id) + 1;
@@ -290,7 +324,7 @@ function assetStatus(
     default:
       break;
   }
-  if (noValueError && !urlError) {
+  if (noValueError && assetCount < assetRequirement) {
     errorMssg = errorMssg + noValueError;
   }
   if (!validURL && urlError && assetValue) {
@@ -330,10 +364,12 @@ function countLinks(cells) {
  * @param {!Array<string>} rowValues The NewAssetGroups row.
  * @param {{status: boolean, message: string}} assetStatus The asset status
  *    object.
+ * @param {boolean=} hasBrandGuidelines True if the campaign uses brand
+ *    guidelines. Then the logos are left out of the upload and not counted.
  * @returns {{status: boolean, message: string}} The asset status object, with
  *    an error message for each limit the row goes over.
  */
-function maxAssetStatus(rowValues, assetStatus) {
+function maxAssetStatus(rowValues, assetStatus, hasBrandGuidelines = false) {
   const counts = [
     {
       name: 'images',
@@ -365,12 +401,160 @@ function maxAssetStatus(rowValues, assetStatus) {
     },
   ];
   for (const {name, max, count} of counts) {
+    if (hasBrandGuidelines && name === 'logos') {
+      continue;
+    }
     if (count > max) {
       assetStatus.status = false;
       assetStatus.message += `\n\tToo many ${name} (${count}, max ${max})`;
     }
   }
   return assetStatus;
+}
+
+/**
+ * Makes the key that finds a campaign by its account and campaign name.
+ * @param {string} account The account name.
+ * @param {string} campaign The campaign name.
+ * @returns {string} The key.
+ */
+function campaignKey(account, campaign) {
+  return JSON.stringify([String(account).trim(), String(campaign).trim()]);
+}
+
+/**
+ * Reads the data rows (row 6 onwards) of a sheet.
+ * @param {Spreadsheet} spreadSheet The spreadsheet object.
+ * @param {string} sheetName The name of the sheet.
+ * @param {number} numColumns How many columns to read, from column A.
+ * @returns {!Array<!Array<string>>} The rows, or none if the sheet is missing.
+ */
+function getDataRows(spreadSheet, sheetName, numColumns) {
+  const sheet = spreadSheet.getSheetByName(sheetName);
+  if (!sheet || sheet.getLastRow() < 6) {
+    return [];
+  }
+  return sheet
+    .getRange(6, 1, sheet.getLastRow() - 5, numColumns)
+    .getValues();
+}
+
+/**
+ * Finds the campaigns that use brand guidelines: the CampaignList campaigns
+ * with Brand Guidelines set to Yes, and the NewCampaigns campaigns with both a
+ * business name and a logo.
+ * @param {Spreadsheet} spreadSheet The spreadsheet object.
+ * @returns {!Set<string>} The keys of these campaigns, see campaignKey().
+ */
+function getBrandGuidelinesCampaigns(spreadSheet) {
+  const campaigns = new Set();
+  const campaignRows = getDataRows(
+    spreadSheet,
+    SHEET_NAMES.CAMPAIGNS,
+    CAMPAIGN_LIST.BRAND_GUIDELINES + 1,
+  );
+  for (const row of campaignRows) {
+    const brandGuidelines = String(row[CAMPAIGN_LIST.BRAND_GUIDELINES]);
+    if (brandGuidelines.trim().toLowerCase() === 'yes') {
+      campaigns.add(
+        campaignKey(
+          row[CAMPAIGN_LIST.CUSTOMER_NAME],
+          row[CAMPAIGN_LIST.CAMPAIGN_NAME],
+        ),
+      );
+    }
+  }
+  const newCampaignRows = getDataRows(
+    spreadSheet,
+    SHEET_NAMES.NEW_CAMPAIGNS,
+    NEW_CAMPAIGNS.LOGO + 1,
+  );
+  for (const row of newCampaignRows) {
+    if (
+      String(row[NEW_CAMPAIGNS.BUSINESS_NAME]).trim() !== '' &&
+      String(row[NEW_CAMPAIGNS.LOGO]).trim() !== ''
+    ) {
+      campaigns.add(
+        campaignKey(
+          row[NEW_CAMPAIGNS.ACCOUNT_NAME],
+          row[NEW_CAMPAIGNS.CAMPAIGN_NAME],
+        ),
+      );
+    }
+  }
+  return campaigns;
+}
+
+/**
+ * Checks if a NewAssetGroups row has a business name or any logo.
+ * @param {!Array<string>} rowValues The NewAssetGroups row.
+ * @returns {boolean} True if any of these cells is filled in.
+ */
+function hasCampaignBrandAssets(rowValues) {
+  return [
+    NEW_ASSET_GROUPS.BUSINESS_NAME,
+    NEW_ASSET_GROUPS.LOGO,
+    NEW_ASSET_GROUPS.MORE_LOGOS,
+    NEW_ASSET_GROUPS.LANDSCAPE_LOGOS,
+  ].some((column) => String(rowValues[column]).trim() !== '');
+}
+
+/**
+ * Warns when Assets rows add a business name or logo to an asset group of a
+ * campaign that uses brand guidelines. Google Ads doesn't allow this, so these
+ * rows get an error on Upload.
+ * @param {Spreadsheet} spreadSheet The spreadsheet object.
+ * @param {number=} firstRow The first row to check. Defaults to row 6.
+ * @param {number=} numRows How many rows to check. Defaults to all rows.
+ */
+function checkBrandGuidelinesAssets(spreadSheet, firstRow = 6, numRows = 0) {
+  const sheet = spreadSheet.getSheetByName(SHEET_NAMES.ASSETS);
+  if (!sheet) {
+    return;
+  }
+  const startRow = Math.max(firstRow, 6);
+  const endRow =
+    numRows > 0
+      ? Math.min(firstRow + numRows - 1, sheet.getLastRow())
+      : sheet.getLastRow();
+  if (endRow < startRow) {
+    return;
+  }
+  const rows = sheet
+    .getRange(startRow, 1, endRow - startRow + 1, ASSETS.TYPE + 1)
+    .getValues();
+
+  // CampaignList is only read if a row adds a business name or logo.
+  let brandCampaigns = null;
+  const brandRows = [];
+  rows.forEach((row, index) => {
+    if (
+      row[ASSETS.STATUS] === ROW_STATUS.UPLOADED ||
+      !CAMPAIGN_BRAND_ASSET_TYPES.includes(String(row[ASSETS.TYPE]).trim())
+    ) {
+      return;
+    }
+    brandCampaigns = brandCampaigns || getBrandGuidelinesCampaigns(spreadSheet);
+    const key = campaignKey(
+      row[ASSETS.ACCOUNT_NAME],
+      row[ASSETS.CAMPAIGN_NAME],
+    );
+    if (brandCampaigns.has(key)) {
+      brandRows.push(startRow + index);
+    }
+  });
+
+  if (brandRows.length > 0) {
+    const shownRows =
+      brandRows.slice(0, 10).join(', ') +
+      (brandRows.length > 10 ? ', ...' : '');
+    spreadSheet.toast(
+      `Rows ${shownRows} add a business name or logo to a campaign that uses` +
+        ' brand guidelines. These rows will get an error on Upload.',
+      'Assets tab',
+      10,
+    );
+  }
 }
 
 /**

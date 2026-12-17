@@ -95,3 +95,26 @@ function assetDataValidation(
     }
   }
 }
+
+/**
+ * Adds the NewCustomerAcquisition dropdown to the data rows of the
+ * NewCampaigns sheet. Blank cells stay allowed.
+ * @param {Spreadsheet} spreadSheet Spreadsheet class from Google Sheet API.
+ */
+function newCampaignGoalDataValidation(spreadSheet) {
+  const sheet = spreadSheet.getSheetByName(SHEET_NAMES.NEW_CAMPAIGNS);
+  if (!sheet || sheet.getMaxRows() < 6) {
+    return;
+  }
+  const rule = SpreadsheetApp.newDataValidation()
+    .requireValueInList(NEW_CUSTOMER_ACQUISITION_GOALS, true)
+    .setAllowInvalid(false)
+    .build();
+  sheet
+    .getRange(
+      6,
+      NEW_CAMPAIGNS.NEW_CUSTOMER_ACQUISITION + 1,
+      sheet.getMaxRows() - 5,
+    )
+    .setDataValidation(rule);
+}

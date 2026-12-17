@@ -32,7 +32,7 @@ Follow these steps for each component:
 **New Asset Groups (NewAssetGroup tab)**:
  1. Select the account and campaign.
   Note: Pay attention to the minimum requirements for new asset groups (check column B).
-  Note: If the campaign uses brand guidelines, its business name and logos are set on the campaign in Google Ads. Mad PMax then leaves out the Business Name, Logo, More Logos and Landscape Logos columns, and you can leave them blank even if column B says they're missing.
+  Note: If the campaign uses brand guidelines (Brand Guidelines is Yes in the CampaignList tab, or the new campaign has a Business Name and Logo in the NewCampaigns tab), its business name and logos are set on the campaign in Google Ads. Mad PMax then leaves out the Business Name, Logo, More Logos and Landscape Logos columns, and column B doesn't ask for them. If you fill them in anyway, column B shows a warning that they'll be ignored.
   Note: To see which campaigns use brand guidelines, check column E (Brand Guidelines, "Yes" or "No") of the CampaignList tab. Refresh fills it in from Google Ads.
  1. Enter the asset group details.
  2. Optionally, add more assets in the same row, so the asset group is complete from the start:
@@ -48,6 +48,7 @@ Follow these steps for each component:
  1. Select the account, campaign, and asset group.
  2. Choose the asset type (Text, Image, YouTube video, etc.).
  3. Enter the required information (Text, URLs, Call-to-action types).
+  Note: A campaign with brand guidelines doesn't accept BUSINESS_NAME, LOGO or LANDSCAPE_LOGO assets on its asset groups. The Sheet shows a warning for these rows, and Upload gives them an error.
  4. Click "Upload to Google Ads"
 **Sitelinks**:
  1. Set up sitelinks using the same process as assets.

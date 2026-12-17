@@ -19,6 +19,8 @@
  * Fills in the Asset Check column of NewAssetGroups and triggers the
  * generation of a custom UI menu, which can be used to
  * trigger further functionalities in the solution, through PubSub Triggers.
+ * Then adds the NewCustomerAcquisition dropdown to NewCampaigns and warns
+ * about Assets rows that a campaign with brand guidelines doesn't accept.
  * @param {Event} e The onOpen event.
  */
 function onOpen(e) {
@@ -43,6 +45,8 @@ function onOpen(e) {
     .addSeparator()
     .addItem('Delete Assets', 'pubsubDeleteRequest')
     .addToUi();
+  newCampaignGoalDataValidation(SpreadsheetApp.getActiveSpreadsheet());
+  checkBrandGuidelinesAssets(SpreadsheetApp.getActiveSpreadsheet());
 }
 
 /**
@@ -165,5 +169,6 @@ function pubsubDeleteRequest() {
     id: 'madmax',
     value: 'run_all',
   };
-  pubsub(PROJECT_ID, PUBSUB_TOPIC, attr, 'DELETE');
+  const runId = pubsub(PROJECT_ID, PUBSUB_TOPIC, attr, 'DELETE');
+  showProgress(runId, 'Delete');
 }
