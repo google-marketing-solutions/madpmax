@@ -94,13 +94,32 @@ const MAX_ASSETS = {
 
 /**
  * Column mapping for the NewCampaigns sheet.
+ *
+ * Columns D to L hold the budget, status, bidding and date settings. Filling
+ * in both the business name and the logo turns on brand guidelines for the
+ * new campaign.
  * @enum {number}
  */
 const NEW_CAMPAIGNS = {
   STATUS: 0,
   ACCOUNT_NAME: 1,
-  CAMPAIGN_NAME: 2
+  CAMPAIGN_NAME: 2,
+  NEW_CUSTOMER_ACQUISITION: 12,
+  BUSINESS_NAME: 13,
+  LOGO: 14,
+  ERROR_MESSAGE: 15
 };
+
+/**
+ * Values for the NewCustomerAcquisition column of the NewCampaigns sheet. A
+ * blank cell means TARGET_ALL_EQUALLY.
+ * @const {!Array<string>}
+ */
+const NEW_CUSTOMER_ACQUISITION_GOALS = [
+  'TARGET_ALL_EQUALLY',
+  'BID_HIGHER_FOR_NEW_CUSTOMER',
+  'TARGET_NEW_CUSTOMER'
+];
 
 /**
  * Column mapping for the Assets sheet.
@@ -114,6 +133,13 @@ const ASSETS = {
   ASSET_GROUP_NAME: 4,
   TYPE: 5
 };
+
+/**
+ * Assets tab types that a campaign with brand guidelines doesn't accept on
+ * its asset groups, because they belong to the campaign.
+ * @const {!Array<string>}
+ */
+const CAMPAIGN_BRAND_ASSET_TYPES = ['BUSINESS_NAME', 'LOGO', 'LANDSCAPE_LOGO'];
 
 /**
  * Column mapping for the Sitelinks sheet.
@@ -148,7 +174,8 @@ const CAMPAIGN_LIST = {
   CUSTOMER_NAME: 0,
   CUSTOMER_ID: 1,
   CAMPAIGN_NAME: 2,
-  CAMPAIGN_ID: 3
+  CAMPAIGN_ID: 3,
+  BRAND_GUIDELINES: 4
 };
 
 /**
