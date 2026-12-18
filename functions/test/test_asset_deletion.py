@@ -14,6 +14,8 @@
 # limitations under the License.
 """Tests for Asset Deletion."""
 
+from functools import reduce
+import json
 from typing import Final
 from unittest import mock
 from asset_deletion import AssetDeletionService
@@ -325,15 +327,13 @@ def test_process_api_deletion_operations(
   row_to_operations_mapping = {_CUSTOMER_ID: row_nums}
   operations = {
       _CUSTOMER_ID: [
-          {
-              "asset_group_asset_operation": {
-                  "remove": asset_group_asset
-              }
-          }
+          {"asset_group_asset_operation": {"remove": asset_group_asset}}
+          for _ in row_nums
       ]
   }
 
   google_ads_service.bulk_mutate.return_value = ("Partial Response", None)
+  google_ads_service.failed_operations.return_value = {}
   mock_process_asset_errors.return_value = expected_errors
 
   (
