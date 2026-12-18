@@ -218,14 +218,15 @@ class DeleteRowsTest(unittest.TestCase):
     self.assertEqual(rows_for_removal, [])
     self.assertIn("isn't in the CustomerList", errors[3]["message"])
 
-  def test_asset_deletion_writes_errors_and_removes_deleted_rows(self, sleep):
+  def test_asset_deletion_writes_errors_and_marks_deleted_rows(self, sleep):
     del sleep  # Unused.
+    resource_names = [
+        operation.asset_group_asset_operation.remove
+        for operation in self.operations
+    ]
     sheet_rows = [
         ["UPLOADED", "TRUE", "Customer"] + [""] * 8 + [operation_name]
-        for operation_name in (
-            operation.asset_group_asset_operation.remove
-            for operation in self.operations
-        )
+        for operation_name in resource_names
     ]
     sheet_rows.insert(1, [])  # A blank row is skipped.
     self.bulk_mutate.return_value = (
@@ -238,11 +239,25 @@ class DeleteRowsTest(unittest.TestCase):
     ):
       self.deletion_service.asset_deletion(sheet_rows)
 
-    errors = self.sheet_service.bulk_update_sheet_status.call_args.args[-1]
-    self.assertEqual(list(errors), [0])
-    self.sheet_service.remove_sheet_rows.assert_called_once_with(
-        [3, 2], data_references.SheetNames.assets
+    call = self.sheet_service.bulk_update_sheet_status.call_args
+    self.assertEqual(
+        call.kwargs["checkbox_col_id"], data_references.Assets.delete_asset
     )
+    updates = call.args[4]
+    self.assertEqual(sorted(updates), [0, 2, 3])
+    self.assertEqual(updates[0]["status"], data_references.RowStatus.uploaded)
+    self.assertNotIn("checked", updates[0])
+    for row, resource_name in ((2, resource_names[1]), (3, resource_names[2])):
+      self.assertEqual(
+          updates[row],
+          {
+              "status": data_references.RowStatus.deleted,
+              "message": "",
+              "asset_group_asset": resource_name,
+              "checked": False,
+          },
+      )
+    self.sheet_service.remove_sheet_rows.assert_not_called()
 
 
 if __name__ == "__main__":

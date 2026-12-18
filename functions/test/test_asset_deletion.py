@@ -379,7 +379,34 @@ def test_asset_deletion(
       [row_num], {})
 
   asset_service.asset_deletion(_VALID_SHEET_DATA)
-  sheet_service.remove_sheet_rows.assert_called_once_with(
-      [row_num],
-      data_references.SheetNames.assets
+  sheet_service.bulk_update_sheet_status.assert_called_once_with(
+      data_references.SheetNames.assets,
+      data_references.Assets.status,
+      data_references.Assets.error_message,
+      data_references.Assets.asset_group_asset,
+      {
+          row_num: {
+              "status": data_references.RowStatus.deleted,
+              "message": "",
+              "asset_group_asset": asset_group_asset,
+              "checked": False,
+          }
+      },
+      checkbox_col_id=data_references.Assets.delete_asset,
   )
+  sheet_service.remove_sheet_rows.assert_not_called()
+
+
+def test_process_asset_deletion_input_skips_deleted_rows(service_mocks):
+  google_ads_client, google_ads_service, sheet_service = service_mocks
+  asset_service = AssetDeletionService(
+      google_ads_client, google_ads_service, sheet_service
+  )
+  deleted_row = [data_references.RowStatus.deleted, *_VALID_SHEET_DATA[0][1:]]
+
+  operations, row_mapping = asset_service.process_asset_deletion_input(
+      [deleted_row]
+  )
+
+  assert operations == {}
+  assert row_mapping == {}

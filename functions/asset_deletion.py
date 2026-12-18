@@ -67,18 +67,26 @@ class AssetDeletionService:
         operations,
         row_to_operations_mapping)
 
-    if error_sheet_output:
+    sheet_updates = dict(error_sheet_output)
+    for row in rows_for_removal:
+      sheet_updates[row] = {
+          "status": data_references.RowStatus.deleted,
+          "message": "",
+          "asset_group_asset": asset_data[row][
+              data_references.Assets.asset_group_asset
+          ],
+          "checked": False,
+      }
+
+    if sheet_updates:
       self.sheet_service.bulk_update_sheet_status(
           data_references.SheetNames.assets,
           data_references.Assets.status,
           data_references.Assets.error_message,
           data_references.Assets.asset_group_asset,
-          error_sheet_output)
-
-    if rows_for_removal:
-      self.sheet_service.remove_sheet_rows(
-          rows_for_removal,
-          data_references.SheetNames.assets)
+          sheet_updates,
+          checkbox_col_id=data_references.Assets.delete_asset,
+      )
 
   def delete_asset(
       self, asset_resource: str

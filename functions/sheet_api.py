@@ -295,6 +295,34 @@ class SheetsService:
     }
     return checkbox
 
+  def get_checkbox_value(
+      self, row_index: int, col_index: int, checked: bool, sheet_id: str
+  ) -> _CheckboxCell:
+    """Returns a cell update that ticks or clears an existing checkbox.
+
+    Args:
+      row_index: Row index of the target cell.
+      col_index: Column index of the target cell.
+      checked: True to tick the checkbox, False to clear it.
+      sheet_id: Sheet id for the Sheet.
+
+    Returns:
+      Cell update that sets userEnteredValue without changing validation.
+    """
+    return {
+        "updateCells": {
+            "start": {
+                "sheetId": sheet_id,
+                "rowIndex": row_index,
+                "columnIndex": col_index,
+            },
+            "rows": [
+                {"values": [{"userEnteredValue": {"boolValue": checked}}]}
+            ],
+            "fields": "userEnteredValue",
+        }
+    }
+
   def get_dropdown(
       self, row_index: int, col_index: int, input_value: str, sheet_id: str
   ) -> _DropdownCell:
@@ -467,8 +495,9 @@ class SheetsService:
       status_col_id: int,
       message_col_id: int,
       asset_resource_col_id: int,
-      results: Mapping[str, str | Mapping[str, str]],
+      results: Mapping[str, str | Mapping[str, str | bool]],
       thumbnail_col_id: int | None = None,
+      checkbox_col_id: int | None = None,
   ) -> None:
     """Update status and error message in the sheet.
 
@@ -480,6 +509,8 @@ class SheetsService:
       results: Array of containing status, error messages and asset resources.
       thumbnail_col_id: Column number of the thumbnail on the sheet. Rows with
         an "image_url" result show that image there.
+      checkbox_col_id: Column number of a checkbox on the sheet. Rows with a
+        boolean "checked" result are ticked or cleared there.
 
     Raises:
       Exception: If unknown error occurs while updating rows.
@@ -512,6 +543,14 @@ class SheetsService:
         update_request_list.append(
             self.get_thumbnail(
                 row_to_update, thumbnail_col_id, sheet_id, image_url
+            )
+        )
+
+      checked = results[row].get("checked")
+      if checkbox_col_id is not None and isinstance(checked, bool):
+        update_request_list.append(
+            self.get_checkbox_value(
+                row_to_update, checkbox_col_id, checked, sheet_id
             )
         )
 

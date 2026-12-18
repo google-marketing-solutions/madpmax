@@ -9,6 +9,9 @@ Find the pMax execute button in the spreadsheet menu.
   * **Refresh Individual Tabs**: Update specific tabs (CustomerList, CampaignList, AssetGroupList) separately.
 * **Upload to Google Ads**:
   * Uploads all new entries and re-tries any errors. Send any new campaigns, asset groups, or assets you've created in the sheet to Google Ads.
+* **Delete Assets**:
+  * Deletes `UPLOADED` rows on the Assets tab whose **Delete Asset** box (column B) is ticked. Deleted rows stay in the sheet with status `DELETED` and their box cleared, and are skipped on future uploads and refreshes. Rows that can't be deleted stay `UPLOADED` with the error in the Error Message column.
+  * Note: On older copies of the sheet, add `DELETED` to the **Status** column (column A) dropdown under **Data → Data validation** so it appears in its own color without an invalid-value warning.
 
 ## Setting Up New Campaigns, Asset Groups, and Assets
 > Note: You can create multiple campaigns, asset groups, and assets in bulk, before using the  “Upload to Google Ads” button.

@@ -511,6 +511,22 @@ class BrandGuidelinesAssetsTest(unittest.TestCase):
     self.sheet_service.get_sheet_row.assert_not_called()
     self.google_ads_service.bulk_mutate.assert_not_called()
 
+  def test_skips_deleted_rows(self):
+    deleted_headline = _make_asset_row(data_references.AssetTypes.headline)
+    deleted_headline[data_references.Assets.status] = (
+        data_references.RowStatus.deleted
+    )
+    deleted_logo = _make_asset_row(data_references.AssetTypes.square_logo)
+    deleted_logo[data_references.Assets.status] = (
+        data_references.RowStatus.deleted
+    )
+
+    results = self._upload([deleted_headline, deleted_logo])
+
+    self.assertEqual(results, {})
+    self.sheet_service.get_sheet_row.assert_not_called()
+    self.google_ads_service.bulk_mutate.assert_not_called()
+
 
 if __name__ == "__main__":
   unittest.main()
