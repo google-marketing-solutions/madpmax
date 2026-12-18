@@ -594,6 +594,7 @@ class AdService:
                   asset.image_asset.full_size.url
                 FROM asset_group_asset
                 WHERE campaign.advertising_channel_type = 'PERFORMANCE_MAX'
+                  AND asset_group_asset.status != 'REMOVED'
                   AND asset_group.status != 'REMOVED'
                   AND campaign.status != 'REMOVED'
                   AND customer.status = 'ENABLED'

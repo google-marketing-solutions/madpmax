@@ -19,11 +19,13 @@ from unittest import mock
 import ads_api
 from google.ads.googleads import client
 from google.ads.googleads import errors
+from google.ads.googleads.v26.enums.types import asset_link_status
 from google.ads.googleads.v26.errors.types import campaign_error
 from google.ads.googleads.v26.errors.types import database_error
 from google.ads.googleads.v26.errors.types import errors as error_types
 from google.ads.googleads.v26.errors.types import internal_error
 from google.ads.googleads.v26.errors.types import quota_error
+from google.ads.googleads.v26.resources.types import asset_group_asset as asset_group_asset_resource
 from google.ads.googleads.v26.resources.types import campaign as campaign_resource
 from google.auth import credentials
 import grpc
@@ -321,6 +323,30 @@ class BulkMutateRetryTest(unittest.TestCase):
     self.assertIs(first_request, second_request)
     self.assertEqual(first_request.mutate_operations, ["operation"])
     self.assertIs(first_request.partial_failure, True)
+
+
+class RetrieveAllAssetsTest(unittest.TestCase):
+
+  def test_skips_removed_asset_group_assets(self):
+    ads_client = mock.Mock()
+    search = ads_client.get_service.return_value.search
+
+    ads_api.AdService(ads_client).retrieve_all_assets("123")
+
+    search.assert_called_once()
+    query = search.call_args.kwargs["query"]
+    self.assertIn("asset_group_asset.status != 'REMOVED'", query)
+    self.assertEqual(search.call_args.kwargs["customer_id"], "123")
+
+  def test_asset_group_asset_status_and_removed_exist_in_the_api(self):
+    self.assertIn(
+        "status", asset_group_asset_resource.AssetGroupAsset.meta.fields
+    )
+    self.assertTrue(
+        hasattr(
+            asset_link_status.AssetLinkStatusEnum.AssetLinkStatus, "REMOVED"
+        )
+    )
 
 
 class RetrieveAllCampaignsTest(unittest.TestCase):
