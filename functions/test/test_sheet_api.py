@@ -446,6 +446,90 @@ class TestSheetService(unittest.TestCase):
 
     self.assertEqual(len(batch_update_requests.call_args.args[1]), 3)
 
+  def test_get_checkbox_value_sets_bool_without_changing_validation(self):
+    update = self.sheet_service.get_checkbox_value(9, 1, False, "sheet-1")
+
+    self.assertEqual(
+        update["updateCells"],
+        {
+            "start": {"sheetId": "sheet-1", "rowIndex": 9, "columnIndex": 1},
+            "rows": [{"values": [{"userEnteredValue": {"boolValue": False}}]}],
+            "fields": "userEnteredValue",
+        },
+    )
+
+  @mock.patch.object(SheetsService, "batch_update_requests", autospec=True)
+  @mock.patch.object(SheetsService, "get_sheet_id", autospec=True)
+  def test_bulk_update_sheet_status_updates_checkboxes_when_given(
+      self, get_sheet_id, batch_update_requests
+  ):
+    get_sheet_id.return_value = "sheet-1"
+    results = {
+        0: {
+            "status": data_references.RowStatus.deleted,
+            "message": "",
+            "asset_group_asset": "customers/1/assetGroupAssets/2~3~HEADLINE",
+            "checked": False,
+        },
+        1: {
+            "status": data_references.RowStatus.uploaded,
+            "message": "Couldn't delete.",
+            "asset_group_asset": "customers/1/assetGroupAssets/2~4~HEADLINE",
+        },
+    }
+
+    self.sheet_service.bulk_update_sheet_status(
+        data_references.SheetNames.assets,
+        data_references.Assets.status,
+        data_references.Assets.error_message,
+        data_references.Assets.asset_group_asset,
+        results,
+        checkbox_col_id=data_references.Assets.delete_asset,
+    )
+
+    requests = batch_update_requests.call_args.args[1]
+    checkbox_updates = [
+        (
+            request["updateCells"]["start"],
+            request["updateCells"]["rows"][0]["values"][0]["userEnteredValue"][
+                "boolValue"
+            ],
+        )
+        for request in requests
+        if "boolValue"
+        in request["updateCells"]["rows"][0]["values"][0]["userEnteredValue"]
+    ]
+    self.assertEqual(
+        checkbox_updates,
+        [({"sheetId": "sheet-1", "rowIndex": 5, "columnIndex": 1}, False)],
+    )
+    self.assertEqual(len(requests), 7)
+
+  @mock.patch.object(SheetsService, "batch_update_requests", autospec=True)
+  @mock.patch.object(SheetsService, "get_sheet_id", autospec=True)
+  def test_bulk_update_sheet_status_without_checkbox_column(
+      self, get_sheet_id, batch_update_requests
+  ):
+    get_sheet_id.return_value = "sheet-1"
+    results = {
+        0: {
+            "status": data_references.RowStatus.deleted,
+            "message": "",
+            "asset_group_asset": "customers/1/assetGroupAssets/2~3~HEADLINE",
+            "checked": False,
+        },
+    }
+
+    self.sheet_service.bulk_update_sheet_status(
+        data_references.SheetNames.assets,
+        data_references.Assets.status,
+        data_references.Assets.error_message,
+        data_references.Assets.asset_group_asset,
+        results,
+    )
+
+    self.assertEqual(len(batch_update_requests.call_args.args[1]), 3)
+
   def _campaign_row(self, campaign_id, enabled):
     return types.SimpleNamespace(
         campaign=types.SimpleNamespace(

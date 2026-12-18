@@ -193,7 +193,8 @@ const CUSTOMER_LIST = {
  */
 const ROW_STATUS = {
   UPLOADED: 'UPLOADED',
-  ERROR: 'ERROR'
+  ERROR: 'ERROR',
+  DELETED: 'DELETED'
 }
 
 /**

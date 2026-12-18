@@ -44,6 +44,13 @@ _ASSET_GROUP_NOT_FOUND_ERROR: str = (
 )
 # Columns A to I of an Assets row hold the asset settings.
 _INPUT_COLUMNS: int = data_references.Assets.asset_url + 1
+# Rows already uploaded or deleted in Google Ads are not sent again on Upload.
+_SKIPPED_STATUSES: frozenset[str] = frozenset(
+    {
+        data_references.RowStatus.uploaded,
+        data_references.RowStatus.deleted,
+    }
+)
 
 
 class AssetService:
@@ -110,8 +117,7 @@ class AssetService:
           )
       )
       if (
-          asset[data_references.Assets.status]
-          != data_references.RowStatus.uploaded
+          asset[data_references.Assets.status] not in _SKIPPED_STATUSES
           and has_name
       ):
         asset_type = asset[data_references.Assets.type]

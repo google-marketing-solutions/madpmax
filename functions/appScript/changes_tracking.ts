@@ -530,6 +530,7 @@ function checkBrandGuidelinesAssets(spreadSheet, firstRow = 6, numRows = 0) {
   rows.forEach((row, index) => {
     if (
       row[ASSETS.STATUS] === ROW_STATUS.UPLOADED ||
+      row[ASSETS.STATUS] === ROW_STATUS.DELETED ||
       !CAMPAIGN_BRAND_ASSET_TYPES.includes(String(row[ASSETS.TYPE]).trim())
     ) {
       return;

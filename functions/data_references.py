@@ -212,15 +212,18 @@ class BrandGuidelines:
 class RowStatus:
   """Map for the status of a sheet row.
 
-  The status can be either set to "UPLOADED" or "ERROR", depending on the
+  The status can be "UPLOADED", "ERROR", or "DELETED", depending on the
   API request status for the input row.
 
   Atrributes:
     uploaded: Successfully uploaded to Google Ads.
     error: Error occured during processing.
+    deleted: Successfully deleted from Google Ads.
   """
+
   uploaded: str = "UPLOADED"
   error: str = "ERROR"
+  deleted: str = "DELETED"
 
 
 @dataclasses.dataclass(frozen=True)
