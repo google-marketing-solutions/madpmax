@@ -3,6 +3,6 @@
 # Install together with the app's packages:
 #   pip install -r functions/requirements.txt -r requirements-dev.txt
 pyink==26.5.1
-pylint==4.1.4
+pylint==4.2.1
 pytest==9.2.0
 pytest-socket==0.8.1
